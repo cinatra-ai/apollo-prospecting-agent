@@ -66,6 +66,81 @@ function bodyFor(step, variable, record, runId) {
   return render(step.data);
 }
 
+/**
+ * Walk the flow document as the runtime runs it: follow the control edges from
+ * the start, hand each step the values its data edges carry, take the model
+ * step's answer from `answers`, and run each MapNode's one save step once per
+ * item of its list, a failing save tried three times. A MapNode whose list is
+ * missing fails the run, as the runtime does for an input with no value and no
+ * default. `save(body)` answers whether the host saved the body.
+ */
+function walk(inputs, answers, save) {
+  const values = new Map();
+  const start = refs[oas.start_node.$component_ref];
+  for (const input of start.inputs) values.set(`${start.id}.${input.title}`, inputs[input.title] ?? input.default);
+  const inputsOf = (id) => {
+    const found = {};
+    for (const e of oas.data_flow_connections ?? []) {
+      if (e.destination_node.$component_ref !== id) continue;
+      const key = `${e.source_node.$component_ref}.${e.source_output}`;
+      if (values.has(key) && values.get(key) !== undefined) found[e.destination_input] = values.get(key);
+    }
+    return found;
+  };
+  const sent = [];
+  let at = start.id;
+  for (;;) {
+    const next = controlEdges.filter(([from]) => from === at).map(([, to]) => to);
+    if (next.length === 0) return { state: "completed", sent };
+    at = next[0];
+    const node = refs[at];
+    if (node.component_type === "ApiNode") {
+      const answer = answers[at] ?? {};
+      for (const out of node.outputs ?? []) values.set(`${at}.${out.title}`, answer[out.title] ?? out.default);
+    } else if (node.component_type === "MapNode") {
+      const given = inputsOf(at);
+      const { step } = saveStepOf(at);
+      const listKey = Object.keys(given).find((k) => k.startsWith("iterated_") && Array.isArray(given[k]));
+      if (!listKey) return { state: "failed", sent, why: `${at} got no list` };
+      for (const item of given[listKey]) {
+        const scope = {};
+        for (const [k, v] of Object.entries(given)) scope[k.slice("iterated_".length)] = k === listKey ? item : v;
+        const body = renderWith(step.data, scope);
+        let saved = false;
+        for (let tries = 0; tries < 3 && !saved; tries += 1) {
+          sent.push(body);
+          saved = save(body);
+        }
+        if (!saved) return { state: "failed", sent };
+      }
+    }
+  }
+}
+
+function renderWith(value, scope) {
+  if (typeof value === "string") {
+    return value.replace(/\{#[\s\S]*?#\}/g, "").replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_, name) =>
+      String(name.split(".").reduce((v, part) => (v == null ? v : v[part]), scope)),
+    );
+  }
+  return value && typeof value === "object"
+    ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, renderWith(v, scope)]))
+    : value;
+}
+
+/** The host's pointer rows: one per type and external id. */
+function store() {
+  const rows = new Map();
+  return {
+    rows,
+    save: (body) => {
+      rows.set(`${body.input.typeHint}|${body.input.rawData.external_id}`, body.input.rawData);
+      return true;
+    },
+  };
+}
+const failing = () => false;
+
 test("the agent depends on the CRM connector, which defines the pointer types it saves", () => {
   const dep = (pkg.cinatra?.dependencies ?? []).find((d) => d.packageName === "@cinatra-ai/crm-connector");
   assert.ok(dep, "no dependency on @cinatra-ai/crm-connector");
@@ -119,16 +194,6 @@ for (const save of SAVES) {
     }
   });
 
-  test(`a second run sends the same ${kind} pointer identity, so it saves no second pointer`, () => {
-    // The host keeps one row per type and external_id (core's real-database test
-    // of the same save); this pins that a second run sends exactly that identity.
-    const { step } = saveStepOf(mapId);
-    const record = { id: `crm-${kind}-1`, name: "Ada Example" };
-    const first = bodyFor(step, variable, record, "run-1");
-    const second = bodyFor(step, variable, record, "run-2");
-    assert.deepEqual(second.input, first.input);
-    assert.notEqual(second.agent_run_id, first.agent_run_id);
-  });
 }
 
 test("the saves run after the step that writes the records, and before the run goes on", () => {
@@ -137,4 +202,54 @@ test("the saves run after the step that writes the records, and before the run g
     assert.ok(hasControlEdge(chain[i], chain[i + 1]), `no edge ${chain[i]} -> ${chain[i + 1]}`);
   }
   assert.ok(!hasControlEdge(STEP, AFTER), `${STEP} still skips the saves`);
+});
+
+const system = refs.prospect.data.system;
+const RUN = { cinatra_run_id: "run-1", organizationDomains: ["acme.com"] };
+const ACCOUNT = { id: "crm-account-1", name: "Acme" };
+const CONTACTS = [1, 2].map((n) => ({ id: `crm-contact-${n}`, name: `Contact ${n}` }));
+const answerWith = (crmAccounts, crmContacts) => ({
+  prospect: {
+    accountIds: crmAccounts.map((a) => a.id),
+    contactIds: crmContacts.map((c) => c.id),
+    apolloHitCount: crmContacts.length,
+    addedToList: 0,
+    failures: [],
+    crmAccounts,
+    crmContacts,
+  },
+});
+
+test("Apollo not connected: both lists are empty, so the run saves nothing and goes on", () => {
+  assert.match(system, /all output arrays empty \(`crmAccounts` and `crmContacts` included\)/);
+  const run = walk(RUN, answerWith([], []), store().save);
+  assert.equal(run.state, "completed");
+  assert.deepEqual(run.sent, []);
+  const { crmContacts, ...without } = answerWith([], []).prospect;
+  assert.equal(walk(RUN, { prospect: without }, store().save).state, "failed", "the walk does not see a missing list");
+});
+
+test("the saved external_id is the id the CRM returned, never the Apollo person's", () => {
+  assert.match(system, /append `\{ id, name \}` of the returned `CrmContact` to `crmContacts\[\]`: the id and the name the CRM returned, never the Apollo person's `p\.id` or `p\.name`/);
+  assert.match(system, /append `\{ id, name \}` of the returned `CrmAccount` to `crmAccounts\[\]`/);
+  assert.doesNotMatch(system, /result\.id, name: result\.name/, "the instructions still name an undefined result");
+  const run = walk(RUN, answerWith([ACCOUNT], CONTACTS), store().save);
+  assert.deepEqual(run.sent.map((b) => b.input.rawData.external_id), [ACCOUNT.id, ...CONTACTS.map((c) => c.id)]);
+});
+
+test("a failed account save fails the run; the next run lists the found account and saves each pointer once", () => {
+  assert.match(system, /capture `accountId = preexistingAccount\.id`, and append `\{ id: preexistingAccount\.id, name: preexistingAccount\.name \}` to `crmAccounts\[\]`/);
+  const host = store();
+  const first = walk(RUN, answerWith([ACCOUNT], CONTACTS), failing);
+  assert.equal(first.state, "failed");
+  assert.equal(first.sent.length, 3, "not three tries of the account, or a contact was tried after it");
+  assert.equal(host.rows.size, 0);
+
+  // The rerun finds the account it created and lists it; its contacts are new CRM rows.
+  const again = [3, 4].map((n) => ({ id: `crm-contact-${n}`, name: `Contact ${n}` }));
+  const second = walk({ ...RUN, cinatra_run_id: "run-2" }, answerWith([ACCOUNT], again), host.save);
+  assert.equal(second.state, "completed");
+  assert.deepEqual(second.sent[0].input, first.sent[0].input);
+  walk({ ...RUN, cinatra_run_id: "run-3" }, answerWith([ACCOUNT], again), host.save);
+  assert.deepEqual([...host.rows.keys()].map((k) => k.split("|")[1]).sort(), [ACCOUNT.id, ...again.map((c) => c.id)].sort());
 });
