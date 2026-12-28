@@ -24,13 +24,13 @@ const SAVES = [
 ];
 
 // The pointer the CRM connector saves today after each write (crm-connector,
-// src/mcp/module.ts and src/integration/pointer-writer-core.ts): this type and
-// exactly these three fields. The host keeps one row per type and external_id.
+// src/mcp/module.ts and src/integration/pointer-writer-core.ts): this type, the
+// record and the CRM it belongs to. The host keeps one row per type and record of a CRM.
 const CONNECTOR_TYPE = {
   account: "@cinatra-ai/entity-accounts:account",
   contact: "@cinatra-ai/entity-contacts:contact",
 };
-const CONNECTOR_FIELDS = ["external_id", "name", "type"];
+const CONNECTOR_FIELDS = ["external_id", "external_source", "external_workspace", "name", "type"];
 
 const controlEdges = (oas.control_flow_connections ?? []).map((e) => [e.from_node.$component_ref, e.to_node.$component_ref]);
 const hasControlEdge = (from, to) => controlEdges.some(([f, t]) => f === from && t === to);
@@ -50,21 +50,9 @@ function saveStepOf(mapId) {
 }
 
 /** The body the flow runtime sends for one record, rendered from the step's own data. */
-function bodyFor(step, variable, record, runId) {
-  const render = (value) => {
-    if (typeof value === "string") {
-      return value
-        .replace(/\{#[\s\S]*?#\}/g, "")
-        .replace(`{{ ${variable}.id }}`, record.id)
-        .replace(`{{ ${variable}.name }}`, record.name)
-        .replace("{{ agent_run_id }}", runId);
-    }
-    return value && typeof value === "object"
-      ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, render(v)]))
-      : value;
-  };
-  return render(step.data);
-}
+const bodyFor = (step, variable, record, runId) => renderWith(step.data, { [variable]: record, agent_run_id: runId });
+
+const CRM = { provider: "@example-org/crm-connector", workspace: "workspace-1" };
 
 /**
  * Walk the flow document as the runtime runs it: follow the control edges from
@@ -128,13 +116,14 @@ function renderWith(value, scope) {
     : value;
 }
 
-/** The host's pointer rows: one per type and external id. */
+/** The host's pointer rows: one per type, CRM, workspace and external id. */
 function store() {
   const rows = new Map();
   return {
     rows,
     save: (body) => {
-      rows.set(`${body.input.typeHint}|${body.input.rawData.external_id}`, body.input.rawData);
+      const { external_source, external_workspace, external_id } = body.input.rawData;
+      rows.set(JSON.stringify([body.input.typeHint, external_source, external_workspace, external_id]), body.input.rawData);
       return true;
     },
   };
@@ -152,15 +141,15 @@ test("the agent depends on the CRM connector, which defines the pointer types it
 for (const save of SAVES) {
   const { mapId, output, variable, kind } = save;
 
-  test(`${STEP} returns the ${kind} records it wrote in ${output}, each with an id and a name`, () => {
+  test(`${STEP} returns the ${kind} records it wrote in ${output}, each with its CRM`, () => {
     const out = (refs[STEP].outputs ?? []).find((o) => o.title === output);
     assert.ok(out, `${STEP} declares no ${output}`);
     assert.equal(out.type, "array");
     assert.equal(out.items?.type, "object");
-    assert.deepEqual(Object.keys(out.items.properties).sort(), ["id", "name"]);
-    assert.equal(out.items.properties.id.type, "string");
-    assert.equal(out.items.properties.name.type, "string");
-    assert.deepEqual([...out.items.required].sort(), ["id", "name"]);
+    const fields = ["id", "name", "provider", "workspace"];
+    assert.deepEqual(Object.keys(out.items.properties).sort(), fields);
+    for (const field of fields) assert.equal(out.items.properties[field].type, "string");
+    assert.deepEqual([...out.items.required].sort(), fields);
     assert.ok(refs[STEP].data.system.includes(`\`${output}\``), `the instructions never name ${output}`);
   });
 
@@ -180,8 +169,8 @@ for (const save of SAVES) {
   test(`each ${kind} save carries the record the CRM connector writes today, plus the run id`, () => {
     const { step } = saveStepOf(mapId);
     const records = [
-      { id: `crm-${kind}-1`, name: "Ada Example" },
-      { id: `crm-${kind}-2`, name: 'Example "Two"' },
+      { id: `crm-${kind}-1`, name: "Ada Example", ...CRM },
+      { id: `crm-${kind}-2`, name: 'Example "Two"', ...CRM, workspace: "" },
     ];
     const bodies = records.map((r) => bodyFor(step, variable, r, "run-1"));
     assert.equal(bodies.length, records.length, "not one save per record");
@@ -190,10 +179,26 @@ for (const save of SAVES) {
       assert.equal(body.agent_run_id, "run-1");
       assert.equal(body.input.typeHint, CONNECTOR_TYPE[kind]);
       assert.deepEqual(Object.keys(body.input.rawData).sort(), CONNECTOR_FIELDS);
-      assert.deepEqual(body.input.rawData, { type: kind, external_id: records[i].id, name: records[i].name });
+      assert.deepEqual(body.input.rawData, {
+        type: kind, external_id: records[i].id, external_source: CRM.provider, external_workspace: records[i].workspace, name: records[i].name,
+      });
     }
   });
 
+  test(`every step that takes one ${kind} states the four fields of its pointer`, () => {
+    const { subflow, step } = saveStepOf(mapId);
+    const start = subflow.$referenced_components[subflow.start_node.$component_ref];
+    assert.equal(start?.component_type, "StartNode");
+    const fields = ["id", "name", "provider", "workspace"];
+    for (const [place, holder] of [["the subflow", subflow], ["its start", start], ["the save step", step]]) {
+      const input = (holder.inputs ?? []).find((one) => one.title === variable);
+      assert.ok(input, `${place} declares no input ${variable}`);
+      assert.equal(input.type, "object", `${place}: ${variable} is not an object`);
+      assert.deepEqual(Object.keys(input.properties ?? {}).sort(), fields, `${place}: the fields of ${variable}`);
+      for (const field of fields) assert.equal(input.properties[field].type, "string", `${place}: ${variable}.${field}`);
+      assert.deepEqual([...(input.required ?? [])].sort(), fields, `${place}: the required fields of ${variable}`);
+    }
+  });
 }
 
 test("the saves run after the step that writes the records, and before the run goes on", () => {
@@ -206,12 +211,13 @@ test("the saves run after the step that writes the records, and before the run g
 
 const system = refs.prospect.data.system;
 const RUN = { cinatra_run_id: "run-1", organizationDomains: ["acme.com"] };
-const ACCOUNT = { id: "crm-account-1", name: "Acme" };
-const CONTACTS = [1, 2].map((n) => ({ id: `crm-contact-${n}`, name: `Contact ${n}` }));
+const ACCOUNT = { id: "crm-account-1", name: "Acme", ...CRM };
+const CONTACTS = [1, 2].map((n) => ({ id: `crm-contact-${n}`, name: `Contact ${n}`, ...CRM }));
+const scopedId = (r) => ["crm", r.provider, r.workspace, r.id].map(encodeURIComponent).join(":");
 const answerWith = (crmAccounts, crmContacts) => ({
   prospect: {
-    accountIds: crmAccounts.map((a) => a.id),
-    contactIds: crmContacts.map((c) => c.id),
+    accountIds: crmAccounts.map(scopedId),
+    contactIds: crmContacts.map(scopedId),
     apolloHitCount: crmContacts.length,
     addedToList: 0,
     failures: [],
@@ -229,16 +235,20 @@ test("Apollo not connected: both lists are empty, so the run saves nothing and g
   assert.equal(walk(RUN, { prospect: without }, store().save).state, "failed", "the walk does not see a missing list");
 });
 
-test("the saved external_id is the id the CRM returned, never the Apollo person's", () => {
-  assert.match(system, /append `\{ id, name \}` of the returned `CrmContact` to `crmContacts\[\]`: the id and the name the CRM returned, never the Apollo person's `p\.id` or `p\.name`/);
-  assert.match(system, /append `\{ id, name \}` of the returned `CrmAccount` to `crmAccounts\[\]`/);
+test("the pointer is made from the id the CRM returned, never from the Apollo person's", () => {
+  assert.match(system, /append the pointer of the returned `CrmContact` to `crmContacts\[\]`: made from the id and the name the CRM returned, never the Apollo person's `p\.id` or `p\.name`/);
+  assert.match(system, /append the pointer of the returned `CrmAccount` to `crmAccounts\[\]`/);
+  assert.match(system, /An id from the CRM tools has the form `crm:provider:workspace:id`\./);
+  assert.match(system, /split the id on its colons first, then percent-decode each part once/);
+  assert.match(system, /When an id does not have this form, use it unchanged as `id`, with `provider` and `workspace` empty\./);
+  assert.match(system, /Pass every id to a CRM tool in that same form\./);
   assert.doesNotMatch(system, /result\.id, name: result\.name/, "the instructions still name an undefined result");
   const run = walk(RUN, answerWith([ACCOUNT], CONTACTS), store().save);
   assert.deepEqual(run.sent.map((b) => b.input.rawData.external_id), [ACCOUNT.id, ...CONTACTS.map((c) => c.id)]);
 });
 
 test("a failed account save fails the run; the next run lists the found account and saves each pointer once", () => {
-  assert.match(system, /capture `accountId = preexistingAccount\.id`, and append `\{ id: preexistingAccount\.id, name: preexistingAccount\.name \}` to `crmAccounts\[\]`/);
+  assert.match(system, /capture `accountId = preexistingAccount\.id`, and append the pointer of `preexistingAccount` to `crmAccounts\[\]`/);
   const host = store();
   const first = walk(RUN, answerWith([ACCOUNT], CONTACTS), failing);
   assert.equal(first.state, "failed");
@@ -246,10 +256,10 @@ test("a failed account save fails the run; the next run lists the found account 
   assert.equal(host.rows.size, 0);
 
   // The rerun finds the account it created and lists it; its contacts are new CRM rows.
-  const again = [3, 4].map((n) => ({ id: `crm-contact-${n}`, name: `Contact ${n}` }));
+  const again = [3, 4].map((n) => ({ id: `crm-contact-${n}`, name: `Contact ${n}`, ...CRM }));
   const second = walk({ ...RUN, cinatra_run_id: "run-2" }, answerWith([ACCOUNT], again), host.save);
   assert.equal(second.state, "completed");
   assert.deepEqual(second.sent[0].input, first.sent[0].input);
   walk({ ...RUN, cinatra_run_id: "run-3" }, answerWith([ACCOUNT], again), host.save);
-  assert.deepEqual([...host.rows.keys()].map((k) => k.split("|")[1]).sort(), [ACCOUNT.id, ...again.map((c) => c.id)].sort());
+  assert.deepEqual([...host.rows.values()].map((row) => row.external_id).sort(), [ACCOUNT.id, ...again.map((c) => c.id)].sort());
 });
