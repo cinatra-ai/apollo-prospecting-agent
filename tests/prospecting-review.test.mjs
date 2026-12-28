@@ -23,7 +23,15 @@ const reasons = (list) => list.map(({ name, error }) => `${name}: ${error}`);
 test("the search can only read, and only the write step can write to the CRM", () => {
   assert.equal(steps.search.metadata.cinatra.riskClass, "read_only");
   assert.deepEqual(steps.search.metadata.cinatra.tools, ["apollo_administration_get", "apollo_people_search", "crm_account_search", "crm_contact_search"]);
-  assert.doesNotMatch(JSON.stringify([steps.search.data, steps.search.metadata]), /crm_\w+_(create|update|add)/);
+  // Every text of every step and nested flow, the instructions included; the description of a field runs nothing.
+  const holders = [];
+  const walk = (value, path) => {
+    if (typeof value === "string") { if (/crm_\w+_(?:create|update|add|remove|delete)/.test(value)) holders.push(path); return; }
+    if (value && typeof value === "object") for (const [key, one] of Object.entries(value)) if (key !== "description") walk(one, [...path, key]);
+  };
+  walk(flow, []);
+  assert.ok(holders.length > 0);
+  assert.deepEqual([...new Set(holders.map((path) => path.slice(0, 2).join(".")))], ["$referenced_components.write_records"]);
   const write = steps.write_records.metadata.cinatra;
   assert.equal(write.publishes, true);
   assert.deepEqual(write.publishRows, [{ kind: "artifacts", label: "Companies and people", input: "targets" }]);
@@ -127,7 +135,7 @@ test("nobody and no company is dropped without a word", () => {
   const shared = prepare([known], [person(1, "acme.example", info), person(2, "acme.example", info), person(1, "acme.example", info)], { domains: ["acme.example"] });
   assert.deepEqual(items(shared.contactItems).map((i) => i.title), ["Person 1"]);
   assert.deepEqual(reasons(shared.leftOut), ["Person 2: another entry with the same email, LinkedIn address or ID was taken"]);
-  // Only an ID shows that two entries are one person; every other dropped entry is named, once.
+  // One entry of a group is taken. Every other one is named, once, unless its name and its IDs are the same.
   const crm = (i, id, apolloPersonId) => inCrm(i, "crm:p:w:7", { ...info, apolloPersonId, original: { id: "crm:p:w:" + id, accountId: "crm:p:w:7" } });
   const apollo = (i) => person(i, "acme.example", info);
   for (const [name, people, taken, others] of [
@@ -135,9 +143,12 @@ test("nobody and no company is dropped without a word", () => {
     ["two Apollo people matched to one CRM record", [crm(1, 1, "p1"), crm(2, 1, "p2")], "Person 1", ["Person 2"]],
     ["a CRM record matched to another Apollo person", [apollo(2), crm(1, 1, "p1")], "Person 1", ["Person 2"]],
     ["one CRM record and two Apollo people", [apollo(1), apollo(2), apollo(1), crm(3, 3)], "Person 3", ["Person 1", "Person 2"]],
-    ["a repeat", [crm(1, 1, "p1"), crm(1, "%31", "p1"), crm(1, 1)], "Person 1", []],
-    ["one person from both", [apollo(1), crm(1, 1, "p1")], "Person 1", []],
-    ["one Apollo person with another email in the CRM", [apollo(1), { ...crm(1, 1, "p1"), email: "ada@home.example" }], "Person 1", []],
+    ["a repeat", [crm(1, 1, "p1"), crm(1, "%31", "p1")], "Person 1", []],
+    ["one CRM record with the Apollo IDs A, none and B", [crm(1, 1, "p1"), crm(2, 1), crm(3, 1, "p3")], "Person 1", ["Person 2", "Person 3"]],
+    ["one CRM record under two names", [crm(1, 1), crm(2, 1)], "Person 1", ["Person 2"]],
+    ["two entries without any ID", [apollo(1), apollo(1)].map((p) => ({ ...p, original: { name: "x" } })), "Person 1", ["Person 1"]],
+    ["one person from both", [apollo(1), crm(1, 1, "p1")], "Person 1", ["Person 1"]],
+    ["one Apollo person with another email in the CRM", [apollo(1), { ...crm(1, 1, "p1"), email: "ada@home.example" }], "Person 1", ["Person 1"]],
     ["one Apollo person with two CRM records", [crm(1, 1, "p1"), { ...crm(2, 2, "p1"), email: "ada@home.example" }], "Person 1", ["Person 2"]],
     ["the same email without an Apollo ID", [apollo(1), crm(2, 2)], "Person 2", ["Person 1"]],
   ]) {
@@ -162,6 +173,23 @@ test("a failure about one person names the person, a failure of a whole search n
   for (const text of [early.nothing, early.refused]) assert.ok(text.endsWith(told), text);
   const end = extract(steps.written_records, { records: [], written: [], failures: [], addedToList: 0, listId: "", released: "[]", searchFailures: failures, leftOut: [] });
   assert.ok(end.summary.endsWith(told), end.summary);
+});
+
+test("only Apollo's own failure means that Apollo is off", () => {
+  const out = prepare([], [], { domains: ["acme.example"], failures: [{ name: "account-search", error: "not_connected", domain: "acme.example" }] });
+  assert.equal(out.nothing, "No company could be prepared for a review. Nothing was written to the CRM. Search problems: acme.example (not_connected).");
+  const off = prepare([], [], { domains: ["acme.example"], failures: [{ name: "apollo", error: "not_connected", domain: null }] });
+  assert.equal(off.nothing, "Apollo is not connected, so nothing was searched. Nothing was written to the CRM.");
+});
+
+test("a person who is in the CRM at another company is left out by name, never prepared as new", () => {
+  for (const company of [known, { ...fresh, domain: "acme.example" }]) {
+    const out = prepare([company], [inCrm(1, "crm:p:w:9")], { domains: ["acme.example"] });
+    assert.deepEqual([out.people, reasons(out.leftOut)], ["none", ["Person 1: the CRM record belongs to another company"]]);
+  }
+  const { system } = steps.search.data;
+  for (const words of ["For every person use crm_contact_search", "whatever account the contact belongs to"]) assert.ok(system.includes(words), words);
+  assert.ok(!system.includes("at this account"));
 });
 
 test("the people of a company that could not be looked up are named", () => {
@@ -228,6 +256,8 @@ test("the model's own count and a doubtful confirmation are not taken as saved",
   for (const [more, count] of [
     [{ addedToList: 5, written: saved }, 2], [{ addedToList: 1, written: saved }, 1], [{ addedToList: 3 }, 0], [{ addedToList: -1, written: saved }, 0], [{ addedToList: 2, written: saved, listId: "" }, 0],
     [{ addedToList: 2, written: saved, failures: [failure({ name: "Person 2", error: "no such list", contactId: "crm:p:w:2" })] }, 1],
+    [{ addedToList: 1, written: [saved[0], { ...saved[1], id: "42" }], failures: [failure({ name: "Person 2", error: "no such contact", contactId: "42" })] }, 1],
+    [{ addedToList: 2, written: saved, failures: [failure({ name: "Person 2", error: "no such list" })] }, 1],
   ]) assert.equal(run(more).addedToList, count, JSON.stringify(more));
   assert.ok(run({ addedToList: 5, written: saved.slice(0, 1) }).summary.includes("Added to the CRM list: 1 person."));
   const doubt = run({ written: [{ artifactId: "a1", id: "42", name: "Acme" }, { artifactId: "c1", id: "crm:p:w:1", name: "Person 1" }, saved[1]], failures: [failure({ artifactId: "c1", name: "Person 1", error: "timeout" })] });
