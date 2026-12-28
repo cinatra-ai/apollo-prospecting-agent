@@ -71,8 +71,8 @@ test("the definition is an Agent Spec 26.1.0 flow that names this package", () =
   assert.equal(cinatra.packageName, pkg.name);
 });
 
-test("the flow asks for this model and nothing else", () => {
-  assert.deepEqual(cinatra.llm, { preferredProvider: "openai", preferredModel: "gpt-5.5" });
+test("the flow names its provider and no model version", () => {
+  assert.deepEqual(cinatra.llm, { preferredProvider: "openai" });
 });
 
 test("the flow declares no toolboxes", () => {

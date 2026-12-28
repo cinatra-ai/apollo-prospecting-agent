@@ -134,3 +134,9 @@ test("the write step passes only the item and its revision, companies before peo
   const { system } = steps.write_records.data;
   for (const words of ["every company comes before the first person", 'Pass only {"artifactId": target.artifactId, "representationRevisionId": target.representationRevisionId}', "Never retry", "exactly one call per item"]) assert.ok(system.includes(words), words);
 });
+
+test("the flow and both model steps name the same provider and no model version", () => {
+  const stated = [flow.metadata.cinatra.llm, steps.search.data.cinatra_llm, steps.write_records.data.cinatra_llm];
+  for (const one of stated) assert.deepEqual(one, stated[0]);
+  assert.deepEqual(Object.keys(stated[0]), ["preferredProvider"]);
+});
