@@ -207,11 +207,18 @@ test("each filed item keeps the original search result of its own record", () =>
 const filed = [["a1", "company", "Acme", "crm:p:w:7"], ["a2", "company", "Globex", ""], ["c1", "contact", "Person 1", ""], ["c2", "contact", "Person 2", ""]]
   .map(([artifactId, kind, title, recordId]) => ({ artifactId, kind, title, recordId }));
 const targets = filed.map(({ artifactId }) => ({ artifactId, representationRevisionId: "r-" + artifactId }));
-const answer = (more = {}, review = {}) => JSON.stringify({ approved: true, review: { envelopeVersion: 1, decision: "approved", targets, ...review }, ...more });
+/** The one answer of the application: `targets` names the item of the decision that is sent, `artifacts` the decision on every item. */
+const reviewed = targets.map((target) => ({ ...target, decision: "approved", comment: null }));
+const answer = (more = {}, review = {}) => JSON.stringify({
+  approved: true, review: { envelopeVersion: 1, decision: "approved", reviewTaskId: "wayflow-task", comment: null, targets: targets.slice(-1), artifacts: reviewed, ...review }, ...more,
+});
 const check = (text, artifacts = filed) => extract(steps.review_answer_check, { answer: text, artifacts });
 
 test("only a complete approval releases the items, companies first", () => {
-  const ok = check(answer({}, { targets: [...targets].reverse() }));
+  // Whichever item the sent decision names, and whatever a person noted: every item is approved.
+  for (const target of targets) assert.equal(check(answer({}, { targets: [target], artifacts: reviewed.map((r) => ({ ...r, comment: "Good" })) })).verdict, "approved");
+  // The revision comes from the decisions on the items.
+  const ok = check(answer({}, { targets: [{ ...targets[3], representationRevisionId: "older" }], artifacts: [...reviewed].reverse() }));
   assert.equal(ok.verdict, "approved");
   const released = extract(steps.release_targets, JSON.parse(ok.targets));
   assert.deepEqual(released.targets, targets);
@@ -222,15 +229,27 @@ test("only a complete approval releases the items, companies first", () => {
   assert.deepEqual(mixed.targets.map((t) => t.artifactId), ["a2", "a1", "c2", "c1"]);
   for (const [name, text, artifacts] of [
     ["no JSON", "yes"], ["not approved", answer({ approved: false })], ["another decision", answer({}, { decision: "rejected" })],
-    ["one item missing", answer({}, { targets: targets.slice(1) })], ["one item twice", answer({}, { targets: [...targets.slice(1), targets[1]] })],
-    ["an unknown item", answer({}, { targets: [...targets.slice(1), { artifactId: "x", representationRevisionId: "r" }] })],
+    ["one item missing", answer({}, { artifacts: reviewed.slice(1) })], ["one item twice", answer({}, { artifacts: [...reviewed.slice(1), reviewed[1]] })],
+    ["every item and one of them again", answer({}, { artifacts: [...reviewed, reviewed[3]] })],
+    ["one item approved and also not approved", answer({}, { artifacts: [...reviewed, { ...reviewed[1], decision: "not_approved" }] })],
+    ["every item and an unknown one", answer({}, { artifacts: [...reviewed, { ...reviewed[0], artifactId: "x" }] })],
+    ["one filed item twice", answer({}, { artifacts: [...reviewed, reviewed[3]] }), [...filed, filed[3]]],
+    ["an unknown item", answer({}, { artifacts: [...reviewed.slice(1), { ...reviewed[0], artifactId: "x" }] })],
+    ...["not_approved", "waived", "later", null].flatMap((decision) => filed.map(({ title }, at) =>
+      [`${title} is ${decision}`, answer({}, { artifacts: reviewed.map((r, i) => (i === at ? { ...r, decision } : r)) })])),
+    ["the decisions on the items are missing", answer({}, { targets, artifacts: undefined })], ["no decision on any item", answer({}, { targets, artifacts: [] })],
+    ["the items without their decisions", answer({}, { targets, artifacts: targets })],
     ["an unknown kind", answer(), filed.map((f, i) => (i ? f : { ...f, kind: "list" }))],
     ["approved is no true", answer({ approved: "yes" })], ["another version of the answer", answer({}, { envelopeVersion: 2 })],
-    ["a revision that is no ID", answer({}, { targets: targets.map((t, i) => (i ? t : { ...t, representationRevisionId: "r a1" })) })],
+    ["a revision that is no ID", answer({}, { artifacts: reviewed.map((r, i) => (i ? r : { ...r, representationRevisionId: "r a1" })) })],
     ["an item with a CRM ID in another form", answer(), filed.map((f, i) => (i ? f : { ...f, recordId: "42" }))],
-    ["more than 50 items", ...((many) => [answer({}, { targets: many.map(({ artifactId }) => ({ artifactId, representationRevisionId: "r" })) }), many])(Array.from({ length: 51 }, (_, i) => ({ artifactId: "n" + i, kind: "contact", title: "N", recordId: "" })))],
+    ["more than 50 items", ...((many) => [answer({}, { artifacts: many.map(({ artifactId }) => ({ ...reviewed[0], artifactId })) }), many])(Array.from({ length: 51 }, (_, i) => ({ artifactId: "n" + i, kind: "contact", title: "N", recordId: "" })))],
     ["one CRM record twice", answer(), filed.map((f) => (f.artifactId === "a2" ? { ...f, recordId: "crm:p:w:7" } : f))],
   ]) assert.deepEqual(check(text, artifacts), { verdict: "refused", targets: "[]" }, name);
+  // 50 items is what one review step can hold; the revision a person approved is the one that is released.
+  const full = Array.from({ length: 50 }, (_, i) => ({ artifactId: "n" + i, kind: "contact", title: "N", recordId: "" }));
+  assert.deepEqual(JSON.parse(check(answer({}, { artifacts: full.map(({ artifactId }) => ({ ...reviewed[0], artifactId, representationRevisionId: "remade-" + artifactId })) }), full).targets)
+    .map((t) => t.representationRevisionId), full.map(({ artifactId }) => "remade-" + artifactId));
 });
 
 const confirmed = (rows, more = {}, files = filed) => extract(steps.written_records, {

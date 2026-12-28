@@ -2,7 +2,7 @@
 
 Finds people at the companies you name through Apollo and brings them into your CRM. A person checks everything before anything is written.
 
-**How it works.** The agent searches Apollo for people with the job titles you give and looks up the companies in your CRM. It files each company and person as an item. You review them together, and you can change an item there. After the approval, the publish card shows the same items. **Allow** releases them: the companies are written first, then their people. With a `listId` the people are also added to that CRM list. If the review is not approved, nothing is written.
+**How it works.** The agent searches Apollo for people with the job titles you give and looks up the companies in your CRM. It files each company and person as an item. You decide on each item in one review, and you can change it there. After the approval, the publish card shows the same items. **Allow** releases them: the companies are written first, then their people. With a `listId` the people are also added to that CRM list. If one item is not approved, nothing is written.
 
 **Limits.** A review holds at most 50 records, companies included.
 
