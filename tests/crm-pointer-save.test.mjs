@@ -162,9 +162,9 @@ test("each pointer has the decoded parts of the ID the CRM returned", () => {
   assert.deepEqual(pointers([]), [[], []]);
 });
 
-test("an answer without a whole scoped ID stops the step", () => {
+test("an answer without a whole scoped ID gives no pointer, and the other pointers stay", () => {
   for (const id of ["", "42", "crm:hub:42", "crm::team:42", "crm:hub:team:%GG", "crm:hub:team:42\n"]) {
-    assert.throws(() => pointers([[id, "Acme"]]), (error) => /the CRM gave no valid ID/.test(error.stderr), JSON.stringify(id));
+    assert.deepEqual(pointers([[id, "Acme"], ["crm:hub:team:1", "Ada"]]), [[], [{ id: "1", name: "Ada", provider: "hub", workspace: "team" }]], JSON.stringify(id));
   }
 });
 

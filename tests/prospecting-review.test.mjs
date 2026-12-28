@@ -58,7 +58,7 @@ test("what cannot be used is left out by name", () => {
   ]);
   const why = "the search result cannot be used";
   assert.equal(left.people, "none");
-  assert.deepEqual(reasons(left.leftOut), ["globex.example: the search gave no result", `Person 1: ${why}`, `acme.example: ${why}`, `Person 3: ${why}`, `Person 4: ${why}`, `Person 5: ${why}`]);
+  assert.deepEqual(reasons(left.leftOut), ["globex.example: the search gave no result", "Person 1: its company could not be prepared", `acme.example: ${why}`, `Person 3: ${why}`, `Person 4: ${why}`, `Person 5: ${why}`]);
 });
 
 test("a requested domain that is no web address is named, not searched as a company", () => {
@@ -71,7 +71,7 @@ test("a requested domain that is no web address is named, not searched as a comp
 });
 
 test("the same company or person is prepared once, the CRM's own record first", () => {
-  const inCrm = person(1, "acme.example", { sourceProvider: "crm", original: { id: "crm:p:w:3", name: "Person 1" } });
+  const inCrm = person(1, "acme.example", { sourceProvider: "crm", original: { id: "crm:p:w:3", name: "Person 1", accountId: "crm:p:w:7" } });
   const once = prepare([{ ...known, sourceProvider: "apollo", original: { id: "o" } }, known], [person(1, "acme.example"), inCrm, person(2, "acme.example"), person(3, "acme.example", { original: { id: "p2" } })]);
   assert.deepEqual(items(once.companyItems).map((i) => i.recordId), ["crm:p:w:7"]);
   assert.deepEqual(items(once.contactItems).map((i) => [i.title, i.recordId]), [["Person 1", "crm:p:w:3"], ["Person 2", ""]]);
@@ -93,6 +93,60 @@ const filed = [["a1", "company", "Acme", "crm:p:w:7"], ["a2", "company", "Globex
 const targets = filed.map(({ artifactId }) => ({ artifactId, representationRevisionId: "r-" + artifactId }));
 const answer = (more = {}, review = {}) => JSON.stringify({ approved: true, review: { envelopeVersion: 1, decision: "approved", targets, ...review }, ...more });
 const check = (text, artifacts = filed) => extract(steps.review_answer_check, { answer: text, artifacts });
+
+const inCrm = (i, accountId, more = {}) => person(i, "acme.example", { sourceProvider: "crm", original: { id: "crm:p:w:" + i, accountId }, ...more });
+test("a CRM company counts only with the requested web address, and only when it is the one", () => {
+  const cases = [
+    ["another address", [{ ...known, original: { ...known.original, domainName: "other.example" } }], "Acme: the CRM record has another web address"],
+    ["no address", [{ ...known, original: { ...known.original, domainName: null } }], "Acme: the CRM record has another web address"],
+    ["two records", [known, { ...known, original: { ...known.original, id: "crm:p:w:8" } }], "acme.example: the CRM holds more than one company with this web address"],
+  ];
+  for (const [name, companies, reason] of cases) {
+    const out = prepare(companies, [person(1, "acme.example"), inCrm(2, "crm:p:w:7")], { domains: ["acme.example"] });
+    assert.equal(out.verdict, "empty", name);
+    assert.deepEqual(reasons(out.leftOut), [reason, "Person 1: its company could not be prepared", "Person 2: its company could not be prepared"], name);
+    for (const part of reasons(out.leftOut)) assert.ok(out.nothing.includes(part.replace(": ", " (") + ")"), out.nothing);
+  }
+  // One record in two spellings of its ID is one company; one record given for two hosts is taken only for its own.
+  assert.equal(prepare([known, { ...known, original: { ...known.original, id: "crm:p:w:%37" } }], [], { domains: ["acme.example"] }).verdict, "found");
+  const two = prepare([known, { ...known, domain: "globex.example" }], []);
+  assert.deepEqual(items(two.companyItems).map((i) => i.title), ["Acme Inc"]);
+  assert.deepEqual(reasons(two.leftOut), ["Acme: the CRM record has another web address"]);
+});
+
+test("a person in the CRM keeps the company the CRM has for this person", () => {
+  for (const accountId of ["crm:p:w:9", "crm:p:v:7", null, "7"]) {
+    const out = prepare([known], [inCrm(1, accountId)], { domains: ["acme.example"] });
+    assert.deepEqual([out.people, reasons(out.leftOut)], ["none", ["Person 1: the CRM record belongs to another company"]], String(accountId));
+  }
+  assert.equal(prepare([known], [inCrm(1, "crm:p:w:%37")]).people, "found");
+});
+
+test("nobody and no company is dropped without a word", () => {
+  const info = { email: "info@acme.example" };
+  const shared = prepare([known], [person(1, "acme.example", info), person(2, "acme.example", info), person(1, "acme.example", info)], { domains: ["acme.example"] });
+  assert.deepEqual(items(shared.contactItems).map((i) => i.title), ["Person 1"]);
+  assert.deepEqual(reasons(shared.leftOut), ["Person 2: another person has the same email or LinkedIn address"]);
+  const failure = (name, error) => [{ name, error, domain: "globex.example" }];
+  for (const [failures, named] of [[failure("apollo-people-search", "no_match"), true], [failure("apollo-people-search", "timeout"), true], [failure("account-search", "timeout"), false]]) {
+    const out = prepare([known], [], { failures });
+    assert.deepEqual(reasons(out.leftOut), named ? ["globex.example: the search gave no result"] : []);
+    assert.deepEqual(out.failures, [...failures.map((f) => ({ ...f, listId: null, contactId: null })), ...out.leftOut]);
+  }
+});
+
+test("a run that ends early or without an approval names who was left out, and why", () => {
+  const failures = [{ name: "apollo-people-search", error: "no_match", domain: "none.example" }, { name: "account-search", error: "timeout.", domain: "slow.example" }];
+  const out = prepare([], [], { failures, domains: ["n/a", "none.example", "slow.example"] });
+  const told = "Left out before the review: n/a (this is no web address); none.example (the search gave no result). Search problems: slow.example (timeout). Apollo found nobody at: none.example.";
+  assert.equal(out.nothing, "No company could be prepared for a review. Nothing was written to the CRM. " + told);
+  assert.equal(out.refused, "The review did not approve the companies and people, so nothing was written to the CRM. " + told);
+  assert.equal(out.failures.length, 4);
+  // The flow runtime takes no list whose items lack a field.
+  for (const one of out.failures) assert.deepEqual(Object.keys(one).sort(), ["contactId", "domain", "error", "listId", "name"]);
+  const into = (id) => flow.data_flow_connections.filter((e) => e.destination_node.$component_ref === id).map((e) => `${e.source_node.$component_ref}.${e.source_output}`);
+  assert.deepEqual([into("no_company"), into("review_not_approved")], [["records.nothing"], ["records.refused"]]);
+});
 
 test("only a complete approval releases the items, companies first", () => {
   const ok = check(answer({}, { targets: [...targets].reverse() }));
@@ -116,18 +170,34 @@ test("the run names what was saved, what was not and why; only confirmed records
     records, addedToList: 0, listId: "L",
     written: [{ artifactId: "a1", id: "crm:p:w:7", name: "Acme" }, { artifactId: "c2", id: "crm:p:w:8", name: "Person 2" }],
     failures: [failure({ artifactId: "c1", name: "Person 1", error: "The company is not in the CRM." }), failure({ name: "Person 2", error: "no such list", listId: "L", contactId: "crm:p:w:8" })],
-    searchFailures: [{ name: "apollo-people-search", error: "no_match", domain: "none.example" }], leftOut: [{ name: "Person 9", error: "one review holds at most 50 records" }],
+    searchFailures: [{ name: "apollo-people-search", error: "no_match", domain: "none.example" }], leftOut: [{ name: "Person 9", error: "one review holds at most 50 records", domain: null, listId: null, contactId: null }],
   };
   const end = extract(steps.written_records, value);
   assert.deepEqual([end.accountIds, end.contactIds], [["crm:p:w:7"], ["crm:p:w:8"]]);
   assert.deepEqual(end.crmContacts, [{ id: "8", name: "Person 2", provider: "p", workspace: "w" }]);
   assert.equal(end.failures.length, 5);
+  for (const one of end.failures) assert.deepEqual(Object.keys(one).sort(), ["contactId", "domain", "error", "listId", "name"]);
   assert.equal(end.summary, [
     "Saved to the CRM: 1 company and 1 person.", "Added to the CRM list: 0 people.",
-    "Not saved: Globex (the CRM did not confirm the write); Person 1 (The company is not in the CRM).", "Not added to the list: Person 2 (no such list).",
+    "Not saved or not certain: Globex (the CRM did not confirm the write); Person 1 (The company is not in the CRM).", "Not added to the list: Person 2 (no such list).",
     "Left out before the review: Person 9 (one review holds at most 50 records).", "Apollo found nobody at: none.example.",
   ].join(" "));
   assert.throws(() => extract(steps.written_records, { ...value, written: [{ artifactId: "x", id: "crm:p:w:8", name: "X" }] }), /was not released/);
+});
+
+test("the model's own count and a doubtful confirmation are not taken as saved", () => {
+  const records = filed.map((f) => ({ artifactId: f.artifactId, kind: f.kind, name: f.title, update: false }));
+  const failure = (more) => ({ artifactId: null, domain: null, listId: null, contactId: null, ...more });
+  const run = (more) => extract(steps.written_records, { records, written: [], failures: [], addedToList: 0, listId: "L", searchFailures: [], leftOut: [], ...more });
+  const saved = [{ artifactId: "c1", id: "crm:p:w:1", name: "Person 1" }, { artifactId: "c2", id: "crm:p:w:2", name: "Person 2" }];
+  for (const [more, count] of [
+    [{ addedToList: 5, written: saved }, 2], [{ addedToList: 1, written: saved }, 1], [{ addedToList: 3 }, 0], [{ addedToList: -1, written: saved }, 0], [{ addedToList: 2, written: saved, listId: "" }, 0],
+    [{ addedToList: 2, written: saved, failures: [failure({ name: "Person 2", error: "no such list", contactId: "crm:p:w:2" })] }, 1],
+  ]) assert.equal(run(more).addedToList, count, JSON.stringify(more));
+  assert.ok(run({ addedToList: 5, written: saved.slice(0, 1) }).summary.includes("Added to the CRM list: 1 person."));
+  const doubt = run({ written: [{ artifactId: "a1", id: "42", name: "Acme" }, { artifactId: "c1", id: "crm:p:w:1", name: "Person 1" }, saved[1]], failures: [failure({ artifactId: "c1", name: "Person 1", error: "timeout" })] });
+  assert.deepEqual([doubt.accountIds, doubt.contactIds], [[], ["crm:p:w:2"]]);
+  assert.ok(doubt.summary.includes("Not saved or not certain: Acme (it may be saved, so check it in the CRM: the confirmation has no valid ID); Globex (the CRM did not confirm the write); Person 1 (it may be saved, so check it in the CRM: timeout)."), doubt.summary);
 });
 
 test("the write step passes only the item and its revision, companies before people, once each", () => {

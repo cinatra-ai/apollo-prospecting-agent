@@ -199,9 +199,11 @@ test("the flow has these connections and no others", () => {
     "records.companyOriginals > filed_input.companyOriginals",
     "records.contactItems > file_contacts.content",
     "records.contactOriginals > filed_input.contactOriginals",
+    "records.failures > end.failures",
     "records.leftOut > written_input.leftOut",
     "records.nothing > no_company.text",
     "records.people > people_branch.verdict",
+    "records.refused > review_not_approved.text",
     "records.verdict > company_branch.verdict",
     "release_targets.records > write_records.records",
     "release_targets.records > written_input.records",
@@ -212,7 +214,6 @@ test("the flow has these connections and no others", () => {
     "review_records.reviewDecision > review_answer_wrap.reviewDecision",
     "search.apolloHitCount > end.apolloHitCount",
     "search.companies > record_input.companies",
-    "search.failures > end.failures",
     "search.failures > record_input.failures",
     "search.failures > written_input.searchFailures",
     "search.people > record_input.people",
@@ -233,12 +234,12 @@ test("the flow has these connections and no others", () => {
     "start.organizationDomains > record_input.organizationDomains",
     "start.organizationDomains > search.organizationDomains",
     "start.titlePatterns > search.titlePatterns",
-    "write_records.addedToList > end.addedToList",
     "write_records.addedToList > written_input.addedToList",
     "write_records.failures > written_input.failures",
     "write_records.written > written_input.written",
     "written_input.output > written_records.text",
     "written_records.accountIds > end.accountIds",
+    "written_records.addedToList > end.addedToList",
     "written_records.contactIds > end.contactIds",
     "written_records.crmAccounts > save_account_pointers.iterated_account",
     "written_records.crmContacts > save_contact_pointers.iterated_contact",
@@ -311,9 +312,10 @@ test("the flow programs use these patterns and no others, and each check of a va
   }
   // A web address is its host name: without scheme, port, path, query, fragment and "www."; an IP address is none.
   const HOST = [String.raw`\\A[a-z][a-z0-9+.-]*://`, String.raw`[/:?#][\\s\\S]*\\z`, String.raw`\\Awww\\.`, String.raw`\\A([\\p{L}\\p{N}]([\\p{L}\\p{M}\\p{N}-]*[\\p{L}\\p{M}\\p{N}])?\\.)+(\\p{L}[\\p{L}\\p{M}]+|xn--[a-z0-9-]*[a-z0-9])\\z`];
-  const search = [...ID, CRM_ID_INSIDE, NOT_BLANK, TRIM, ...HOST, TRIM, TRIM, PROFILE];
+  const REASON_END = String.raw`[.\\s]+\\z`;
+  const search = [...ID, CRM_ID_INSIDE, NOT_BLANK, TRIM, ...HOST, TRIM, TRIM, PROFILE, REASON_END];
   const review = [...ID, String.raw`\\A\\S+\\z`, NOT_BLANK];
-  const answer = [...ID, String.raw`[.\\s]+\\z`];
+  const answer = [...ID, REASON_END];
   const each = (id, list) => Object.fromEntries(Object.keys(refs[id].output_values).map((title) => [`${id}.${title}`, list]));
   assert.deepEqual(patterns, { ...each("records", search), ...each("review_answer_check", review), ...each("written_records", answer) });
 });
