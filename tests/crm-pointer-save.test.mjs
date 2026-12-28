@@ -149,7 +149,7 @@ test("the saves run after the step that reads the confirmed writes, and before t
 /** The pointers of the records the CRM confirmed; every record was released. */
 function pointers(written) {
   const records = written.map((_, i) => ({ artifactId: "a" + i, kind: i % 2 ? "contact" : "company", name: "Item " + i, update: false }));
-  const value = { records, written: written.map(([id, name], i) => ({ artifactId: "a" + i, id, name })), failures: [], addedToList: 0, listId: "", searchFailures: [], leftOut: [] };
+  const value = { records, written: written.map(([id, name], i) => ({ artifactId: "a" + i, id, name })), failures: [], addedToList: 0, listId: "", released: JSON.stringify(records.map((r) => ({ ...r, recordId: "" }))), searchFailures: [], leftOut: [] };
   const get = (title) => JSON.parse(execFileSync("jq", ["-c", refs[STEP].output_values[title]], { input: JSON.stringify(value), encoding: "utf8", stdio: "pipe" }));
   return [get("crmAccounts"), get("crmContacts")];
 }
@@ -168,6 +168,7 @@ test("an answer without a whole scoped ID gives no pointer, and the other pointe
   }
 });
 
-test("a record that is confirmed twice gets one pointer", () => {
-  assert.equal(pointers([["crm:hub:team:a%2Fb", "Acme"], ["crm:hub:team:1", "Ada"], ["crm:hub:team:a%2fb", "Acme"]])[0].length, 1);
+test("two items that are confirmed with one ID get no pointer: nobody knows whose it is", () => {
+  const [accounts, contacts] = pointers([["crm:hub:team:a%2Fb", "Acme"], ["crm:hub:team:1", "Ada"], ["crm:hub:team:a%2fb", "Globex"]]);
+  assert.deepEqual([accounts, contacts.map((c) => c.id)], [[], ["1"]]);
 });

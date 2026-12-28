@@ -209,6 +209,7 @@ test("the flow has these connections and no others", () => {
     "release_targets.records > written_input.records",
     "release_targets.targets > write_records.targets",
     "review_answer_check.targets > release_targets.text",
+    "review_answer_check.targets > written_input.released",
     "review_answer_check.verdict > review_answer_branch.verdict",
     "review_answer_wrap.output > review_answer_check.text",
     "review_records.reviewDecision > review_answer_wrap.reviewDecision",
