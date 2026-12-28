@@ -2,22 +2,13 @@
 
 Finds people at the companies you name through Apollo and brings them into your CRM. A person checks everything before anything is written.
 
-## How it works
+**How it works.** The agent searches Apollo for people with the job titles you give and looks up the companies and people in your CRM. It files each company and person as an item. You review them together, and you can change an item there. After the approval, the publish card shows the same items. **Allow** releases them: the companies are written first, then their people. With a `listId` the people are also added to that CRM list. If the review is not approved, nothing is written.
 
-1. The agent searches Apollo for people with the job titles you give, and looks up the companies and people in your CRM.
-2. It files each company and person as an item. You review them together; you can change an item there.
-3. After the approval, the publish card shows the same items. **Allow** releases them: the companies are written first, then their people. With a `listId` the people are also added to that CRM list.
+**Limits.** A review holds at most 50 records, companies included.
 
-If the review is not approved, nothing is written.
+A new company needs a web address. A person of a new company is linked to it by the company's name and web address. If you change one of them in the review, change it at the company and at its people. If a new company is not written, its people are not written either.
 
-## Limits
-
-- A review holds at most 50 records, companies included. The last message names who was left out.
-- A new company needs a web address. A person of a new company is linked to it by the company's name and web address. If you change one of them in the review, change it at the company and at its people.
-- If a new company is not written, its people are not written either.
-- Each released item is written at most once. For a person or company that was not saved, start the agent again.
-
-The last message of the run says how many were saved and names each one that was not, with the reason.
+Each released item is written at most once. For a person or company that was not saved, start the agent again. The last message of the run says how many were saved and names each one that was left out or not saved, with the reason.
 
 **Install.** Needs `@cinatra-ai/crm-artifacts` (^0.1.1), `@cinatra-ai/crm-connector` (^0.1.7), a connected CRM and a connected Apollo account.
 
