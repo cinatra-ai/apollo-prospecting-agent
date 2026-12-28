@@ -6,6 +6,8 @@ Finds people at the companies you name through Apollo and brings them into your 
 
 **Limits.** A review holds at most 50 records, companies included.
 
+A company in your CRM is used only if its web address there is the one you gave and no other company has it. A person in your CRM is used only at the company your CRM has for this person. Everyone else is left out and named.
+
 A new company needs a web address. A person of a new company is linked to it by the company's name and web address. If you change one of them in the review, change it at the company and at its people. If a new company is not written, its people are not written either.
 
 Each released item is written at most once. For a person or company that was not saved, start the agent again. The last message of the run says how many were saved and names each one that was left out or not saved, with the reason.
