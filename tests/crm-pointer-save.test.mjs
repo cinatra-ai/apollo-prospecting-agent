@@ -149,14 +149,14 @@ test("the saves run after the step that reads the confirmed writes, and before t
 /** The pointers of the records the CRM confirmed; every record was released. */
 function pointers(written) {
   const records = written.map((_, i) => ({ artifactId: "a" + i, kind: i % 2 ? "contact" : "company", name: "Item " + i, update: false }));
-  const value = { records, written: written.map(([id, name], i) => ({ artifactId: "a" + i, id, name })), failures: [], addedToList: 0, listId: "", released: JSON.stringify(records.map((r) => ({ ...r, recordId: "" }))), searchFailures: [], leftOut: [] };
+  const value = { records, written: written.map(([id, name], i) => ({ artifactId: "a" + i, id, name })), listed: [], failures: [], listId: "", released: JSON.stringify(records.map((r) => ({ ...r, recordId: "" }))), searchFailures: [], leftOut: [] };
   const get = (title) => JSON.parse(execFileSync("jq", ["-c", refs[STEP].output_values[title]], { input: JSON.stringify(value), encoding: "utf8", stdio: "pipe" }));
   return [get("crmAccounts"), get("crmContacts")];
 }
 
 test("each pointer has the decoded parts of the ID the CRM returned", () => {
   assert.deepEqual(pointers([["crm:hub%3Aeu:team%20a:42%2F7", "Acme"], ["crm:hub::9", "Ada `Example`"], ["crm:hub:M%C3%BCnchen:a%253Ab", ""]]), [
-    [{ id: "a%3Ab", name: "", provider: "hub", workspace: "München" }, { id: "42/7", name: "Acme", provider: "hub:eu", workspace: "team a" }],
+    [{ id: "42/7", name: "Acme", provider: "hub:eu", workspace: "team a" }, { id: "a%3Ab", name: "", provider: "hub", workspace: "München" }],
     [{ id: "9", name: "Ada `Example`", provider: "hub", workspace: "" }],
   ]);
   assert.deepEqual(pointers([]), [[], []]);

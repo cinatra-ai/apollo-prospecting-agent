@@ -6,13 +6,13 @@ Finds people at the companies you name through Apollo and brings them into your 
 
 **Limits.** A review holds at most 50 records, companies included.
 
-The agent recognises a company in your CRM only by its web address. If the address is missing or different there, it prepares a new company. If several companies have the address, it leaves them out and names the address.
+The agent looks for a company in your CRM by name and recognises it by its web address. If it finds none that way, it prepares a new company. If several companies, or two results of the search, share a web address or a CRM ID, it leaves them out and says so.
 
 The agent does not look for people in your CRM. A person who is already there is prepared as new, so look before you approve.
 
 A new company needs a web address. A person of a new company is linked to it by the company's name and web address. If you change one of them in the review, change it at the company and at its people. If a new company is not written, its people are not written either.
 
-Each released item is written at most once. For a person or company that was not saved, start the agent again; it then prepares the saved people as new too. The last message of the run says how many were saved and names each one that was left out or not saved, with the reason.
+Each released item is written at most once. The last message says how many the CRM confirmed and names each one that was left out or is not certain. Check those in the CRM, then start the agent again; it prepares the saved people as new too.
 
 **Install.** Needs `@cinatra-ai/crm-artifacts` (^0.1.1), `@cinatra-ai/crm-connector` (^0.1.7), a connected CRM and a connected Apollo account.
 

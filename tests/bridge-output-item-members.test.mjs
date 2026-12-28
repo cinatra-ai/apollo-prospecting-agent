@@ -44,7 +44,6 @@ for (const node of ["search", "write_records"]) test("each model step's failures
     "failures[] declares no members (properties)",
   );
   assert.deepEqual(Object.keys(members).sort(), [
-    ...(node === "write_records" ? ["artifactId"] : []),
     "contactId",
     "domain",
     "error",
@@ -62,7 +61,7 @@ for (const node of ["search", "write_records"]) test("name and error are declare
 
 for (const node of ["search", "write_records"]) test("the per-site extras are declared nullable strings" + ": " + node, () => {
   const items = itemsOf(output(node, "failures"));
-  for (const member of ["domain", "listId", "contactId", ...(node === "write_records" ? ["artifactId"] : [])]) {
+  for (const member of ["domain", "listId", "contactId"]) {
     assert.deepEqual(items.properties?.[member]?.type, ["string", "null"], member);
   }
 });
@@ -71,7 +70,7 @@ for (const node of ["search", "write_records"]) test("every declared failure mem
   const items = itemsOf(output(node, "failures"));
   const members = items.properties;
   assert.ok(members && typeof members === "object", "failures[] declares no members");
-  assert.equal(Object.keys(members).length, node === "write_records" ? 6 : 5);
+  assert.equal(Object.keys(members).length, 5);
   for (const [name, member] of Object.entries(members)) {
     assert.equal(typeof member.description, "string", name);
     assert.ok(member.description.length > 0, name);
