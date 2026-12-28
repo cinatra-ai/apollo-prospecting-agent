@@ -155,6 +155,11 @@ test("nobody and no company is dropped without a word", () => {
     const out = prepare([known], people, { domains: ["acme.example"] });
     assert.deepEqual([items(out.contactItems).map((i) => i.title), out.leftOut.map((one) => one.name)], [[taken], others], name);
   }
+  const second = { ...fresh, domain: "acme.example", name: "Other Ltd" };
+  for (const [companies, left] of [[[known, second, second], ["Other Ltd"]], [[{ ...second, name: "Acme" }, second], ["Other Ltd"]], [[known, { ...second, name: "Acme" }], []]]) {
+    const out = prepare(companies, [], { domains: ["acme.example"] });
+    assert.deepEqual(reasons(out.leftOut), left.map((name) => name + ": another entry with the same web address was taken"));
+  }
   const failure = (name, error) => [{ name, error, domain: "globex.example" }];
   for (const [failures, named] of [[failure("apollo-people-search", "no_match"), true], [failure("apollo-people-search", "timeout"), true], [failure("account-search", "timeout"), false]]) {
     const out = prepare([known], [], { failures });
@@ -180,6 +185,9 @@ test("only Apollo's own failure means that Apollo is off", () => {
   assert.equal(out.nothing, "No company could be prepared for a review. Nothing was written to the CRM. Search problems: acme.example (not_connected).");
   const off = prepare([], [], { domains: ["acme.example"], failures: [{ name: "apollo", error: "not_connected", domain: null }] });
   assert.equal(off.nothing, "Apollo is not connected, so nothing was searched. Nothing was written to the CRM.");
+  // Results beside that failure: the failure is told, and what has no result is named.
+  const mixed = prepare([known], [], { failures: [{ name: "apollo", error: "not_connected", domain: null }] });
+  assert.equal(mixed.refused.split("Left out")[1], " before the review: globex.example (the search gave no result). Search problems: apollo (not_connected).");
 });
 
 test("a person who is in the CRM at another company is left out by name, never prepared as new", () => {
@@ -187,8 +195,20 @@ test("a person who is in the CRM at another company is left out by name, never p
     const out = prepare([company], [inCrm(1, "crm:p:w:9")], { domains: ["acme.example"] });
     assert.deepEqual([out.people, reasons(out.leftOut)], ["none", ["Person 1: the CRM record belongs to another company"]]);
   }
+  // The search may also return the person's Apollo entry beside the CRM one; it links by email, LinkedIn address or ID.
+  const away = inCrm(1, "crm:p:w:9", { email: "ada@acme.example", apolloPersonId: "p1" });
+  const reason = "this person's CRM record was left out";
+  for (const [people, items_, left] of [
+    [[person(1, "acme.example"), away], [], ["Person 1: the CRM record belongs to another company", "Person 1: " + reason]],
+    [[person(2, "acme.example", { email: "ada@acme.example" }), away], [], ["Person 1: the CRM record belongs to another company", "Person 2: " + reason]],
+    [[inCrm(3, "crm:p:w:7", { email: "ada@acme.example" }), away], ["Person 3"], ["Person 1: the CRM record belongs to another company"]],
+    [[person(4, "acme.example"), away], ["Person 4"], ["Person 1: the CRM record belongs to another company"]],
+  ]) {
+    const out = prepare([known], people, { domains: ["acme.example"] });
+    assert.deepEqual([items(out.contactItems).map((i) => i.title), reasons(out.leftOut)], [items_, left]);
+  }
   const { system } = steps.search.data;
-  for (const words of ["For every person use crm_contact_search", "whatever account the contact belongs to", "When several contacts match, take the only one at this account"]) assert.ok(system.includes(words), words);
+  for (const words of ["For every person use crm_contact_search", "by email and, when that finds no match, by name", "whatever account the contact belongs to", "When several contacts match, take the only one at this account"]) assert.ok(system.includes(words), words);
   assert.ok(!system.includes("LinkedIn address at this account"));
 });
 
