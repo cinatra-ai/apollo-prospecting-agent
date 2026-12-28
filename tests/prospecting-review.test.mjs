@@ -62,7 +62,7 @@ test("what cannot be used is left out by name", () => {
 });
 
 test("a requested domain that is no web address is named, not searched as a company", () => {
-  const domains = ["acme.example", "n/a", "123", "192.0.2.7", "ada@acme.example"];
+  const domains = ["acme.example", "n/a", "n.a", "123", "192.0.2.7", "ada@acme.example"];
   const bad = domains.slice(1);
   const found = prepare([known, ...bad.map((domain) => ({ ...fresh, domain }))], bad.map((d, i) => person(i, d)), { domains });
   assert.deepEqual(items(found.companyItems).map((i) => i.title), ["Acme Inc"]);
