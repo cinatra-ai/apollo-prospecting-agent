@@ -6,7 +6,7 @@ Finds people at the companies you name through Apollo and brings them into your 
 
 **Limits.** A review holds at most 50 records, companies included.
 
-The agent recognises a company in your CRM only by its web address. If the address is missing or different there, it prepares a new company. If several companies have the address, it leaves them out and names them.
+The agent recognises a company in your CRM only by its web address. If the address is missing or different there, it prepares a new company. If several companies have the address, it leaves them out and names the address.
 
 The agent does not look for people in your CRM. A person who is already there is prepared as new, so look before you approve.
 

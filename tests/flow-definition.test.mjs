@@ -314,9 +314,11 @@ test("the flow programs use these patterns and no others, and each check of a va
   const HOST = [String.raw`\\A[a-z][a-z0-9+.-]*://`, String.raw`[/:?#][\\s\\S]*\\z`, String.raw`\\Awww\\.`, String.raw`\\A([\\p{L}\\p{N}]([\\p{L}\\p{M}\\p{N}-]*[\\p{L}\\p{M}\\p{N}])?\\.)+(\\p{L}[\\p{L}\\p{M}]+|xn--[a-z0-9-]*[a-z0-9])\\z`];
   // A name or a reason without a sign to read is told in words, and a reason ends without its full stop.
   const TOLD = [NOT_BLANK, String.raw`[^.\\s]`, String.raw`[.\\s]+\\z`];
-  const search = [...ID, CRM_ID_INSIDE, NOT_BLANK, TRIM, ...HOST, ...TOLD];
+  // An ID that begins like one of the CRM's, usable or not.
+  const CRM_ID_START = String.raw`\\A\\s*crm:`;
+  const search = [...ID, CRM_ID_INSIDE, NOT_BLANK, TRIM, ...HOST, CRM_ID_START, ...TOLD, NOT_BLANK, NOT_BLANK];
   const review = [...ID, String.raw`\\A\\S+\\z`, NOT_BLANK];
-  const answer = [...ID, ...TOLD, NOT_BLANK, NOT_BLANK];
+  const answer = [...ID, ...TOLD, NOT_BLANK, NOT_BLANK, NOT_BLANK, NOT_BLANK];
   const each = (id, list) => Object.fromEntries(Object.keys(refs[id].output_values).map((title) => [`${id}.${title}`, list]));
   assert.deepEqual(patterns, { ...each("records", search), ...each("review_answer_check", review), ...each("written_records", answer) });
 });

@@ -41,6 +41,7 @@ test("the search can only read, and only the write step can write to the CRM", (
   assert.deepEqual([...new Set(holders.map((path) => path.slice(0, 2).join(".")))], ["$referenced_components.write_records"]);
   const write = steps.write_records.metadata.cinatra;
   assert.equal(write.publishes, true);
+  assert.equal(write.riskClass, "write");
   assert.deepEqual(write.publishRows, [{ kind: "artifacts", label: "Companies and people", input: "targets" }]);
   assert.deepEqual(write.tools, ["crm_account_create", "crm_account_update", "crm_contact_create", "crm_list_member_add"]);
 });
@@ -55,6 +56,9 @@ test("companies and people become items; a person carries the company the flow f
   assert.deepEqual(items(clean.contactItems).map(({ title, recordId, content: c }) => [title, recordId, c.companyCrmId, c.companyName, c.companyDomain]), [
     ["Person 1", "", null, "Globex", "globex.example"], ["Person 2", "", "crm:p:w:7", "Acme Inc", "https://acme.example"],
   ]);
+  // A person with a first and a last name only has a title.
+  const split = prepare([known], [person(1, "acme.example", { fullName: null, firstName: "Ada", lastName: "Lovelace", email: null })], { domains: ["acme.example"] });
+  assert.deepEqual(items(split.contactItems).map((i) => i.title), ["Ada Lovelace"]);
   assert.deepEqual(clean.contactOriginals.map((o) => JSON.parse(o.original).id), ["p1", "p2"]);
 });
 
@@ -171,12 +175,67 @@ test("a CRM company counts only with the requested web address, and only when it
   assert.deepEqual(reasons(two.leftOut), ["Acme: the CRM record has another web address"]);
 });
 
+test("a company is prepared only when no other row of the search speaks against it", () => {
+  const row = (id, more = {}, original = {}) => ({ ...known, ...more, original: { id, name: "Acme Inc", domainName: "acme.example", ...original } });
+  const disagree = "acme.example: the search results for this web address do not agree";
+  const several = "acme.example: the CRM holds more than one company with this web address";
+  const unusable = (name) => `${name}: the search result cannot be used`;
+  const elsewhere = "Acme: the CRM record has another web address";
+  const apollo = { domain: "acme.example", name: "Acme New", sourceProvider: "apollo", original: { id: "o1", name: "Acme New" } };
+  const one = row("crm:p:w:7");
+  for (const [name, rows, told] of [
+    ["a second CRM row with a malformed ID", [one, row("crm:p:w")], [unusable("Acme"), disagree]],
+    ["a second CRM row with a blank ID", [one, row("")], [unusable("Acme"), disagree]],
+    ["a second CRM row without its record", [one, { ...one, original: null }], [unusable("Acme"), disagree]],
+    ["a second CRM row whose record has another address", [one, row("crm:p:w:8", {}, { domainName: "other.example" })], [elsewhere, disagree]],
+    ["a second CRM row whose record has no address", [one, row("crm:p:w:8", {}, { domainName: null })], [elsewhere, disagree]],
+    ["a second CRM row that names no company of the request", [one, row("crm:p:w:8", { domain: null })], [unusable("Acme"), disagree]],
+    ["a second CRM row filed under another host", [one, row("crm:p:w:8", { domain: "other.example" })], [unusable("Acme"), disagree]],
+    ["a malformed CRM row filed under another host", [one, row("8", { domain: "other.example" })], [unusable("Acme"), disagree]],
+    ["the same ID with another name", [one, row("crm:p:w:7", {}, { name: "Other" })], [disagree]],
+    ["the same ID with another address", [one, row("crm:p:w:7", { domain: "other.example" }, { domainName: "other.example" })], [unusable("Acme"), disagree]],
+    ["the same ID in another spelling with another name", [one, row("crm:p:w:%37", {}, { name: "Other" })], [disagree]],
+    ["a malformed CRM row beside a new company", [apollo, row("crm:p:w")], [unusable("Acme"), disagree]],
+    ["a CRM row under another host beside a new company", [apollo, row("crm:p:w:8", { domain: "other.example" })], [unusable("Acme"), disagree]],
+    ["a CRM row called a new one beside a new company", [apollo, row("crm:p:w:8", { sourceProvider: "apollo" })], [unusable("Acme"), disagree]],
+    ["a CRM row called a new one under another host", [apollo, row("crm:p:w:8", { domain: "other.example", sourceProvider: "apollo" })], [unusable("Acme"), disagree]],
+    ["a malformed CRM row called a new one", [row("crm:p:w", { sourceProvider: "apollo" })], [unusable("Acme")]],
+    ["a malformed CRM row called an input", [row(" CRM:", { sourceProvider: "input" })], [unusable("Acme")]],
+    ["a malformed CRM row called a new one beside the CRM's own", [one, row("crm:p:w", { sourceProvider: "apollo" })], [unusable("Acme"), disagree]],
+    ["a malformed CRM row called a new one under another host", [apollo, row("crm:p:w", { domain: "other.example", sourceProvider: "apollo" })], [unusable("Acme"), disagree]],
+    ["the same ID with another value of a field", [one, row("crm:p:w:7", {}, { industry: "Tools" })], [disagree]],
+    ["two usable CRM rows and a malformed one", [one, row("crm:p:w:8"), row("crm:p:w")], [unusable("Acme"), several]],
+  ]) for (const companies of [rows, [...rows].reverse()]) {
+    const out = prepare([...companies, fresh], [person(1, "acme.example"), person(2, "globex.example"), person(3, "acme.example")]);
+    // The other company of the request and its person stay.
+    assert.deepEqual([items(out.companyItems), items(out.contactItems)].map((list) => list.map((i) => i.title)), [["Globex"], ["Person 2"]], name);
+    assert.deepEqual(reasons(out.leftOut).sort(), [...told, "Person 1: its company could not be prepared", "Person 3: its company could not be prepared"].sort(), name);
+  }
+  // The same ID for two companies of the request: neither is prepared.
+  const both = prepare([one, row("crm:p:w:7", { domain: "globex.example" }, { domainName: "globex.example" })], [person(1, "acme.example"), person(2, "globex.example")]);
+  assert.deepEqual([both.verdict, reasons(both.leftOut)], ["empty", [disagree, disagree.replace("acme", "globex"), "Person 1: its company could not be prepared", "Person 2: its company could not be prepared"]]);
+  // What agrees is prepared: the same record twice, and a new entry beside the CRM's own.
+  for (const rows of [[one, one], [one, row("crm:p:w:%37", {}, { industry: null })], [one, { ...apollo, name: "Acme" }]]) assert.deepEqual(items(prepare(rows, [], { domains: ["acme.example"] }).companyItems).map((i) => i.recordId), ["crm:p:w:7"]);
+});
+
+test("a failed lookup in the CRM that names no company of the request stops every company", () => {
+  const why = "a lookup in the CRM failed, and the search does not say for which company";
+  for (const domain of [undefined, null, "", "n/a", "other.example"]) {
+    const out = prepare([known, fresh], [person(1, "globex.example")], { failures: [{ name: "account-search", error: "timeout", domain }] });
+    assert.deepEqual([out.verdict, reasons(out.leftOut)], ["empty", [`Acme: ${why}`, `Globex: ${why}`, "Person 1: its company could not be prepared"]], String(domain));
+  }
+  // The failed search for people says nothing about the CRM.
+  assert.equal(prepare([known], [], { failures: [{ name: "apollo-people-search", error: "timeout" }] }).verdict, "found");
+});
+
 test("a second company entry with another name, and a company without a result, are named", () => {
   const second = { ...fresh, domain: "acme.example", name: "Other Ltd" };
   for (const [companies, left] of [[[known, second, second], ["Other Ltd"]], [[{ ...second, name: "Acme" }, second], ["Other Ltd"]], [[known, { ...second, name: "Acme" }], []]]) {
     const out = prepare(companies, [], { domains: ["acme.example"] });
     assert.deepEqual(reasons(out.leftOut), left.map((name) => name + ": another entry with the same web address was taken"));
   }
+  const others = prepare([known, second, { ...second, name: "Third Ltd" }], [], { domains: ["acme.example"] });
+  assert.deepEqual(reasons(others.leftOut).sort(), ["Other Ltd", "Third Ltd"].map((name) => name + ": another entry with the same web address was taken"));
   const failure = (name, error) => [{ name, error, domain: "globex.example" }];
   for (const [failures, named] of [[failure("apollo-people-search", "no_match"), true], [failure("apollo-people-search", "timeout"), true], [failure("account-search", "timeout"), false]]) {
     const out = prepare([known], [], { failures });
@@ -197,6 +256,14 @@ test("a failure about one person names the person, a failure of a whole search n
   assert.ok(end.summary.endsWith(told), end.summary);
 });
 
+test("a list failure with a blank item is told as one, and a search for people without a company is a problem of the search", () => {
+  const released = filed.slice(2);
+  const value = { records: released.map((f) => ({ artifactId: f.artifactId, kind: f.kind, name: f.title, update: false })), written: released.map((f, i) => ({ artifactId: f.artifactId, id: "crm:p:w:" + (i + 1), name: f.title })),
+    addedToList: 1, listId: "L", released: JSON.stringify(released), leftOut: [] };
+  const out = extract(steps.written_records, { ...value, failures: [{ artifactId: " ", name: "Person 2", error: "no such list", listId: "L", contactId: "crm:p:w:2" }], searchFailures: [{ name: "apollo-people-search", error: "no_match" }, { name: "apollo-people-search", error: "no_match", domain: " " }] });
+  assert.equal(out.summary, "Saved to the CRM: 0 companies and 2 people. Added to the CRM list: 1 person. Not added to the list: Person 2 (no such list). Search problems: apollo-people-search (no_match); apollo-people-search (no_match).");
+});
+
 test("only Apollo's own failure means that Apollo is off", () => {
   const out = prepare([], [], { domains: ["acme.example"], failures: [{ name: "account-search", error: "not_connected", domain: "acme.example" }] });
   assert.equal(out.nothing, "No company could be prepared for a review. Nothing was written to the CRM. Search problems: acme.example (not_connected).");
@@ -209,7 +276,7 @@ test("only Apollo's own failure means that Apollo is off", () => {
 
 test("a company whose lookup in the CRM failed is not prepared, also when the search returned it", () => {
   const failures = [{ name: "account-search", error: "more than one matches", domain: "https://www.globex.example/" }];
-  for (const row of [fresh, { ...known, domain: "globex.example", original: { ...known.original, domainName: "globex.example" } }]) {
+  for (const row of [fresh, { ...known, domain: "globex.example", original: { ...known.original, id: "crm:p:w:8", domainName: "globex.example" } }]) {
     const out = prepare([known, row], [person(1, "globex.example"), person(2, "acme.example")], { failures });
     assert.deepEqual([items(out.companyItems), items(out.contactItems)].map((list) => list.map((i) => i.title)), [["Acme Inc"], ["Person 2"]]);
     assert.deepEqual(reasons(out.leftOut), [`${row.name}: its lookup in the CRM failed`, "Person 1: its company could not be prepared"]);
@@ -299,7 +366,7 @@ test("the run counts what was saved and names what was not, with the reason; onl
   assert.equal(odd.summary, summary.replace("(The company is not in the CRM).", `(The company is not in the CRM); X (${why}); A record without a name (${why}); Z (timeout).`));
   assert.equal(odd.failures.length, failures.length + 3);
   // A failure without a name or a reason is told in words.
-  const blank = extract(steps.written_records, { ...value, failures: [failure({ artifactId: "z", name: " ", error: "timeout" }), failure({ artifactId: "c1", name: "", error: " " }), failure({ name: "", error: "...", listId: "L" })], searchFailures: [{ name: "", error: "", domain: null }] });
+  const blank = extract(steps.written_records, { ...value, failures: [failure({ artifactId: "z", name: " ", error: "timeout" }), failure({ artifactId: "c1", name: "", error: " " }), failure({ name: "", error: "...", listId: "L", contactId: "crm:p:w:7" })], searchFailures: [{ name: "", error: "", domain: null }] });
   for (const words of ["Person 1 (no reason given); A record without a name (timeout).", "Not added to the list: A record without a name (no reason given).", "Search problems: A record without a name (no reason given)."]) assert.ok(blank.summary.includes(words), blank.summary);
   for (const one of blank.failures) assert.ok(one.name.trim() && one.error.trim(), JSON.stringify(one));
   const only = extract(steps.written_records, { ...value, written: strange, failures: [] });
@@ -342,9 +409,13 @@ test("the steps between the programs hand each value on under its own name", () 
   assert.deepEqual(templateOf(steps.written_input), same("records", "written", "failures", "addedToList", "listId", "released", "searchFailures", "leftOut"));
   for (const id of ["no_company", "review_not_approved", "prospecting_summary"]) assert.equal(steps[id].message, "{{ text }}", id);
   const { input } = steps.gather_review.data;
+  assert.equal(steps.gather_review.data.result_input_passthrough, true);
+  assert.equal(steps.start.inputs.find((i) => i.title === "maxPersons").default, 10);
   assert.equal(input.reviewTargets.split("#}")[1], "{{ (companyTargets ~ contactTargets) | replace('][', ',') }}");
   for (const id of ["file_companies", "file_contacts"]) {
     const { content, memberContentField, memberTitleField, memberEchoFields } = steps[id].data.input;
+    // The host builds the key of a filed item from this name, so each step has its own.
+    assert.equal(steps[id].data.input.node_id, id);
     assert.deepEqual([content, memberContentField, memberTitleField, memberEchoFields], ["{{ content }}", "content", "title", ["kind", "recordId", "title"]], id);
   }
 });
@@ -358,7 +429,11 @@ test("the model's own count and a doubtful confirmation are not taken as saved",
     [{ addedToList: 5, written: saved }, 2], [{ addedToList: 1, written: saved }, 1], [{ addedToList: 3 }, 0], [{ addedToList: -1, written: saved }, 0], [{ addedToList: 2, written: saved, listId: "" }, 0],
     [{ addedToList: 2, written: saved, failures: [failure({ name: "Person 2", error: "no such list", contactId: "crm:p:w:2" })] }, 1],
     [{ addedToList: 1, written: [saved[0], { ...saved[1], id: "42" }], failures: [failure({ name: "Person 2", error: "no such contact", contactId: "42" })] }, 1],
-    [{ addedToList: 2, written: saved, failures: [failure({ name: "Person 2", error: "no such list" })] }, 1],
+    // A failure that names neither the list nor the contact is no failed list entry: the name proves nothing.
+    [{ addedToList: 2, written: saved, failures: [failure({ name: "Person 2", error: "no such list" })] }, 2],
+    // With the list alone it is one only when every write is confirmed: here two companies are not.
+    [{ addedToList: 2, written: saved, failures: [failure({ name: "Person 2", error: "no such list", listId: "L" })] }, 2],
+    [{ addedToList: 2, written: [...saved, { artifactId: "a1", id: "crm:p:w:3", name: "Acme" }, { artifactId: "a2", id: "crm:p:w:4", name: "Globex" }], failures: [failure({ name: "Person 2", error: "no such list", listId: "L" })] }, 1],
   ]) assert.equal(run(more).addedToList, count, JSON.stringify(more));
   assert.ok(run({ addedToList: 5, written: saved.slice(0, 1) }).summary.includes("Added to the CRM list: 1 person."));
   const doubt = run({ written: [{ artifactId: "a1", id: "42", name: "Acme" }, { artifactId: "c1", id: "crm:p:w:1", name: "Person 1" }, saved[1]], failures: [failure({ artifactId: "c1", name: "Person 1", error: "timeout" })] });
@@ -381,6 +456,75 @@ test("a confirmation counts only for the record that was released", () => {
   ]) assert.deepEqual(run(...written), [[], [], doubtful], name);
 });
 
+test("an ID counts only when no other confirmation of the answer holds it", () => {
+  const twins = [["c1", "contact", "Ada"], ["c2", "contact", "Bob"], ["a1", "company", "Acme"]].map(([artifactId, kind, title]) => ({ artifactId, kind, title, recordId: "" }));
+  const records = twins.map((f) => ({ artifactId: f.artifactId, kind: f.kind, name: f.title, update: false }));
+  const ada = ["c1", "crm:p:w:1"];
+  const misfit = "it may be saved, so check it in the CRM: the confirmation does not fit this record";
+  const run = (rows, failures = []) => extract(steps.written_records, {
+    records, written: rows.map(([artifactId, id, name = "N"]) => ({ artifactId, id, name })), failures, addedToList: 0, listId: "", released: JSON.stringify(twins), searchFailures: [], leftOut: [],
+  });
+  for (const [name, rows, contactIds, doubtful] of [
+    ["the other one is confirmed with a second ID", [ada, ["c2", "crm:p:w:1"], ["c2", "crm:p:w:2"]], [], ["Ada", "Bob"]],
+    ["the other one is confirmed with a malformed second ID", [ada, ["c2", "crm:p:w:1"], ["c2", "2"]], [], ["Ada", "Bob"]],
+    ["the other one spells the ID in another way", [ada, ["c2", "crm:p:w:%31"], ["c2", "crm:p:w:2"]], [], ["Ada", "Bob"]],
+    ["both hold it", [ada, ["c2", "crm:p:w:1"]], [], ["Ada", "Bob"]],
+    ["an item of no release holds it", [ada, ["x", "crm:p:w:1"]], [], ["Ada", "N"]],
+    ["the other one has another ID", [ada, ["c2", "crm:p:w:2"]], ["crm:p:w:1", "crm:p:w:2"], []],
+    ["the same confirmation comes twice", [ada, ada], ["crm:p:w:1"], []],
+    ["a company holds it, which the CRM counts apart", [ada, ["a1", "crm:p:w:1"]], ["crm:p:w:1"], []],
+  ]) for (const written of [rows, [...rows].reverse()]) {
+    const out = run(written);
+    assert.deepEqual([[...out.contactIds].sort(), out.crmContacts.length], [contactIds, contactIds.length], name);
+    assert.deepEqual(out.failures.filter((f) => f.error.startsWith("it may be saved")).map((f) => f.name).sort(), doubtful, name);
+    if (contactIds.length === 0) assert.ok(out.failures.some((f) => f.name === "Ada" && f.error === misfit), name);
+  }
+  // The other one's write is told as failed as well: its ID still speaks against the first.
+  const failed = run([ada, ["c2", "crm:p:w:1"]], [{ artifactId: "c2", name: "Bob", error: "timeout" }]);
+  assert.deepEqual([failed.contactIds, reasons(failed.failures).sort()], [[], [`Ada: ${misfit}`, "Acme: the CRM did not confirm the write", "Bob: it may be saved, so check it in the CRM: timeout"].sort()]);
+});
+
+test("a failure without an ID is never put to a record that was saved, also when the names are equal", () => {
+  const people = (names) => names.map((title, i) => ({ artifactId: "c" + (i + 1), kind: "contact", title, recordId: "" }));
+  const run = (names, saved, failures, addedToList, listId = "L") => {
+    const released = people(names);
+    const out = extract(steps.written_records, {
+      records: released.map((f) => ({ artifactId: f.artifactId, kind: f.kind, name: f.title, update: false })), written: saved.map((i) => ({ artifactId: "c" + i, id: "crm:p:w:" + i, name: names[i - 1] })),
+      failures, addedToList, listId, released: JSON.stringify(released), searchFailures: [], leftOut: [],
+    });
+    return [out.contactIds.map((id) => Number(id.slice(8))), out.addedToList, reasons(out.failures)];
+  };
+  const bare = (error, more = {}) => ({ name: "Ada", error, ...more });
+  const silent = "Ada: the CRM did not confirm the write";
+  const two = ["Ada", "Ada"];
+  for (const [name, given, expected] of [
+    ["the write of the second Ada failed", [two, [1], [bare("duplicate email")], 1], [[1], 1, ["Ada: duplicate email"]]],
+    ["the write of the first Ada failed", [two, [2], [bare("duplicate email")], 1], [[2], 1, ["Ada: duplicate email"]]],
+    ["the same without a list", [two, [1], [bare("duplicate email")], 0, ""], [[1], 0, ["Ada: duplicate email"]]],
+    ["the fields are there and empty", [two, [1], [bare("duplicate email", { artifactId: null, listId: null, contactId: " " })], 1], [[1], 1, ["Ada: duplicate email"]]],
+    ["the write is told with its item", [two, [1], [bare("duplicate email", { artifactId: "c2" })], 1], [[1], 1, ["Ada: duplicate email"]]],
+    ["two of one name failed, one failure is told", [["Ada", "Ada", "Ada"], [1], [bare("timeout")], 1], [[1], 1, [silent, silent, "Ada: timeout"]]],
+    ["two of one name failed, both are told", [["Ada", "Ada", "Ada"], [1], [bare("timeout"), bare("duplicate email")], 1], [[1], 1, [silent, silent, "Ada: timeout", "Ada: duplicate email"]]],
+    ["two reasons for the one that is not saved", [two, [1], [bare("timeout"), bare("duplicate email")], 1], [[1], 1, ["Ada: duplicate email; timeout"]]],
+    ["both are saved", [two, [1, 2], [bare("timeout")], 2], [[1, 2], 2, ["Ada: timeout"]]],
+    ["both are saved, a list entry failed without its contact", [two, [1, 2], [bare("no such list", { listId: "L" })], 2], [[1, 2], 1, ["Ada: no such list"]]],
+    ["both are saved, a list entry failed with its contact", [two, [1, 2], [bare("no such list", { listId: "L", contactId: "crm:p:w:2" })], 2], [[1, 2], 1, ["Ada: no such list"]]],
+    ["the same with a blank item", [two, [1, 2], [bare("no such list", { artifactId: "", listId: "L", contactId: "crm:p:w:2" })], 2], [[1, 2], 1, ["Ada: no such list"]]],
+    ["a list failure spells the contact in another way", [two, [1, 2], [bare("no such list", { artifactId: "c2", contactId: "crm:p:w:%32" })], 2], [[1, 2], 1, ["Ada: no such list"]]],
+    ["a write failed and only the list is given", [two, [1], [bare("duplicate email", { listId: "L" })], 1], [[1], 1, ["Ada: duplicate email"]]],
+    ["a write and a list entry failed", [["Ada", "Ada", "Ada"], [1, 2], [bare("duplicate email"), bare("no such list", { listId: "L", contactId: "crm:p:w:1" })], 1], [[1, 2], 1, ["Ada: duplicate email", "Ada: no such list"]]],
+  ]) assert.deepEqual(run(...given), expected, name);
+  // The count: a written company is no list entry, and a person whose entry failed does not count for one whose write is in doubt.
+  const released = [{ artifactId: "a1", kind: "company", title: "Acme", recordId: "" }, ...people(two)];
+  const count = (written, failures) => extract(steps.written_records, {
+    records: released.map((f) => ({ artifactId: f.artifactId, kind: f.kind, name: f.title, update: false })), written: written.map(([artifactId, id]) => ({ artifactId, id, name: "Ada" })),
+    failures, addedToList: 2, listId: "L", released: JSON.stringify(released), searchFailures: [], leftOut: [],
+  }).addedToList;
+  assert.equal(count([["a1", "crm:p:w:9"], ["c1", "crm:p:w:1"], ["c2", "crm:p:w:2"]], [bare("no such list", { listId: "L" })]), 1);
+  assert.equal(count([["c1", "crm:p:w:1"], ["c2", "2"]], [bare("no such list", { listId: "L", contactId: "crm:p:w:%31" })]), 0);
+  assert.equal(count([["c1", "crm:p:w:1"], ["c2", "2"]], [bare("no such list", { listId: "L", contactId: "crm:p:w:1" })]), 0);
+});
+
 test("the instructions of the write step ask for the item and its revision only, companies first, one call each", () => {
   const { system } = steps.write_records.data;
   for (const words of ["every company comes before the first person", 'Pass only {"artifactId": target.artifactId, "representationRevisionId": target.representationRevisionId}', "Never retry", "exactly one call per item", "For kind company use crm_account_update when update is true and crm_account_create otherwise", "For kind contact use crm_contact_create", "once for each contact that was written"]) assert.ok(system.includes(words), words);
@@ -388,7 +532,7 @@ test("the instructions of the write step ask for the item and its revision only,
 
 test("the instructions of the search step ask for web addresses only and match a company by its web address", () => {
   const { system } = steps.search.data;
-  for (const words of ["Skip an entry that is no web address with a domain name", "match only by domain", "When more than one matches, or the search fails, leave this company out of companies", "Do not look anyone up in the CRM", "Never call a tool that writes"]) assert.ok(system.includes(words), words);
+  for (const words of ["Skip an entry that is no web address with a domain name", "match only by domain", "When more than one matches, also when one of them cannot be used, or the search fails, leave this company out of companies", "Do not look anyone up in the CRM", "Never call a tool that writes"]) assert.ok(system.includes(words), words);
 });
 
 test("the flow and both model steps name the same provider and no model version", () => {
