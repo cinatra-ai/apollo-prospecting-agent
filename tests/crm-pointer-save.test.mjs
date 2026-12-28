@@ -186,12 +186,18 @@ for (const save of SAVES) {
   });
 
   test(`every step that takes one ${kind} states the four fields of its pointer`, () => {
-    const map = refs[mapId];
-    const subflow = refs[map.subflow.$component_ref];
-    const holders = [...(map.inputs ?? []), ...[subflow, ...Object.values(subflow.$referenced_components)].flatMap((c) => c.inputs ?? [])];
-    const typed = holders.map((i) => (i.type === "array" ? i.items : i)).filter((i) => i?.type === "object");
-    assert.ok(typed.length > 0, "no step states the pointer");
-    for (const one of typed) assert.deepEqual(Object.keys(one.properties).sort(), ["id", "name", "provider", "workspace"]);
+    const { subflow, step } = saveStepOf(mapId);
+    const start = subflow.$referenced_components[subflow.start_node.$component_ref];
+    assert.equal(start?.component_type, "StartNode");
+    const fields = ["id", "name", "provider", "workspace"];
+    for (const [place, holder] of [["the subflow", subflow], ["its start", start], ["the save step", step]]) {
+      const input = (holder.inputs ?? []).find((one) => one.title === variable);
+      assert.ok(input, `${place} declares no input ${variable}`);
+      assert.equal(input.type, "object", `${place}: ${variable} is not an object`);
+      assert.deepEqual(Object.keys(input.properties ?? {}).sort(), fields, `${place}: the fields of ${variable}`);
+      for (const field of fields) assert.equal(input.properties[field].type, "string", `${place}: ${variable}.${field}`);
+      assert.deepEqual([...(input.required ?? [])].sort(), fields, `${place}: the required fields of ${variable}`);
+    }
   });
 }
 
