@@ -1,11 +1,11 @@
 {
   "name": "@cinatra-ai/apollo-prospecting-agent",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "files": [
     "cinatra"
   ],
   "license": "Apache-2.0",
-  "description": "Stateless leaf agent that takes Apollo prospecting criteria (organizationDomains + titlePatterns) and discovers + persists contacts through the crm_* facade. Upserts an account per domain (crm_account_search + crm_account_create/update), runs Apollo people-search, and persists each contact via crm_contact_create (a plain create — no server-side dedup, so repeated runs may create duplicates; cleanup/dedup is outside this leaf agent). Optionally adds the new contacts to a CRM list (crm_list_member_add).",
+  "description": "Finds people at the given companies through Apollo, files the companies and people for one review, and writes the released revisions to the CRM.",
   "type": "module",
   "cinatra": {
     "apiVersion": "cinatra.ai/v1",
@@ -27,10 +27,20 @@
         "edgeType": "runtime",
         "versionConstraint": {
           "kind": "semver-range",
-          "range": "^0.1.6"
+          "range": "^0.1.7"
         },
         "requirement": "required",
         "kind": "connector"
+      },
+      {
+        "packageName": "@cinatra-ai/crm-artifacts",
+        "edgeType": "runtime",
+        "versionConstraint": {
+          "kind": "semver-range",
+          "range": "^0.1.1"
+        },
+        "requirement": "required",
+        "kind": "artifact"
       }
     ],
     "consumes": [
@@ -41,6 +51,42 @@
       {
         "primitive": "apollo_people_search",
         "requirement": "required"
+      },
+      {
+        "primitive": "crm_account_search",
+        "requirement": "required"
+      },
+      {
+        "primitive": "crm_account_create",
+        "requirement": "required"
+      },
+      {
+        "primitive": "crm_account_update",
+        "requirement": "required"
+      },
+      {
+        "primitive": "crm_contact_create",
+        "requirement": "required"
+      },
+      {
+        "primitive": "crm_list_member_add",
+        "requirement": "required"
+      },
+      {
+        "primitive": "artifacts_get",
+        "requirement": "required"
+      },
+      {
+        "primitive": "objects_save",
+        "requirement": "required"
+      },
+      {
+        "primitive": "extension_data",
+        "requirement": "required"
+      },
+      {
+        "primitive": "run_refuse",
+        "requirement": "required"
       }
     ],
     "packageType": "agent",
@@ -49,9 +95,14 @@
     "sourceVersionId": "a9a55081-9c49-429b-b28a-f77d91a9fa77",
     "sourceVersionNumber": 1,
     "riskLevel": "low",
-    "hasApprovalGates": false,
+    "hasApprovalGates": true,
     "toolAccess": [],
-    "ownerOrgId": null
+    "ownerOrgId": null,
+    "produces": [
+      {
+        "extension": "@cinatra-ai/crm-artifacts"
+      }
+    ]
   },
   "scripts": {
     "test": "node --test tests/*.test.mjs"
