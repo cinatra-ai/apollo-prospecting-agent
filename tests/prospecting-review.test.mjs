@@ -126,7 +126,21 @@ test("nobody and no company is dropped without a word", () => {
   const info = { email: "info@acme.example" };
   const shared = prepare([known], [person(1, "acme.example", info), person(2, "acme.example", info), person(1, "acme.example", info)], { domains: ["acme.example"] });
   assert.deepEqual(items(shared.contactItems).map((i) => i.title), ["Person 1"]);
-  assert.deepEqual(reasons(shared.leftOut), ["Person 2: another person has the same email or LinkedIn address"]);
+  assert.deepEqual(reasons(shared.leftOut), ["Person 2: another person with the same email, LinkedIn address or CRM record was taken"]);
+  // Whatever the rows come from: another person is named once, the same person never.
+  const crm = (i, id, apolloPersonId) => inCrm(i, "crm:p:w:7", { ...info, apolloPersonId, original: { id: "crm:p:w:" + id, accountId: "crm:p:w:7" } });
+  const apollo = (i) => person(i, "acme.example", info);
+  for (const [name, people, taken, others] of [
+    ["two CRM records", [crm(1, 1), crm(2, 2), crm(2, 2)], "Person 1", ["Person 2"]],
+    ["two Apollo people matched to one CRM record", [crm(1, 1, "p1"), crm(2, 1, "p2")], "Person 1", ["Person 2"]],
+    ["a CRM record matched to another Apollo person", [apollo(2), crm(1, 1, "p1")], "Person 1", ["Person 2"]],
+    ["one CRM record and two Apollo people", [apollo(1), apollo(2), apollo(1), crm(3, 3)], "Person 3", ["Person 2"]],
+    ["a repeat", [crm(1, 1, "p1"), crm(1, "%31", "p1"), crm(1, 1)], "Person 1", []],
+    ["one person from both", [apollo(1), crm(1, 1, "p1")], "Person 1", []],
+  ]) {
+    const out = prepare([known], people, { domains: ["acme.example"] });
+    assert.deepEqual([items(out.contactItems).map((i) => i.title), out.leftOut.map((one) => one.name)], [[taken], others], name);
+  }
   const failure = (name, error) => [{ name, error, domain: "globex.example" }];
   for (const [failures, named] of [[failure("apollo-people-search", "no_match"), true], [failure("apollo-people-search", "timeout"), true], [failure("account-search", "timeout"), false]]) {
     const out = prepare([known], [], { failures });
