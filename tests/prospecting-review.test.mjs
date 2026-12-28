@@ -188,8 +188,8 @@ test("a person who is in the CRM at another company is left out by name, never p
     assert.deepEqual([out.people, reasons(out.leftOut)], ["none", ["Person 1: the CRM record belongs to another company"]]);
   }
   const { system } = steps.search.data;
-  for (const words of ["For every person use crm_contact_search", "whatever account the contact belongs to"]) assert.ok(system.includes(words), words);
-  assert.ok(!system.includes("at this account"));
+  for (const words of ["For every person use crm_contact_search", "whatever account the contact belongs to", "When several contacts match, take the only one at this account"]) assert.ok(system.includes(words), words);
+  assert.ok(!system.includes("LinkedIn address at this account"));
 });
 
 test("the people of a company that could not be looked up are named", () => {
