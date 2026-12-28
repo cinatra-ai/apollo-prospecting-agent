@@ -166,3 +166,13 @@ test("the steps run in this order and hand on these values", () => {
     "start.titlePatterns > prospect.titlePatterns",
   ]);
 });
+
+// cinatra#5121: the CRM tools take a record's ids in other systems in one map, externalIds,
+// and drop an argument they do not know without an error. "apollo" is this source's key.
+test("the prospect step hands the CRM its Apollo ids in externalIds under the key apollo", () => {
+  const text = refs.prospect.data.system;
+  assert.doesNotMatch(text, /apollo(Person|Organization)Id/);
+  assert.match(text, /crm_account_create\(\{[^)]*externalIds\?/);
+  assert.match(text, /crm_contact_create\(\{\n[^)]*externalIds\?: \{ apollo: "<p\.id>" \}/);
+  assert.match(text, /crm_account_update\(\{ id: accountId, patch: \{ externalIds: \{ apollo: "<captured>" \} \} \}\)/);
+});
