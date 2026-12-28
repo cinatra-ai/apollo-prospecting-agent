@@ -61,6 +61,15 @@ test("what cannot be used is left out by name", () => {
   assert.deepEqual(reasons(left.leftOut), ["globex.example: the search gave no result", `Person 1: ${why}`, `acme.example: ${why}`, `Person 3: ${why}`, `Person 4: ${why}`, `Person 5: ${why}`]);
 });
 
+test("a requested domain that is no web address is named, not searched as a company", () => {
+  const domains = ["acme.example", "n/a", "123", "192.0.2.7", "ada@acme.example"];
+  const bad = domains.slice(1);
+  const found = prepare([known, ...bad.map((domain) => ({ ...fresh, domain }))], bad.map((d, i) => person(i, d)), { domains });
+  assert.deepEqual(items(found.companyItems).map((i) => i.title), ["Acme Inc"]);
+  assert.equal(found.people, "none");
+  assert.deepEqual(reasons(found.leftOut).filter((r) => r.endsWith("this is no web address")), bad.map((d) => d + ": this is no web address"));
+});
+
 test("the same company or person is prepared once, the CRM's own record first", () => {
   const inCrm = person(1, "acme.example", { sourceProvider: "crm", original: { id: "crm:p:w:3", name: "Person 1" } });
   const once = prepare([{ ...known, sourceProvider: "apollo", original: { id: "o" } }, known], [person(1, "acme.example"), inCrm, person(2, "acme.example"), person(3, "acme.example", { original: { id: "p2" } })]);
