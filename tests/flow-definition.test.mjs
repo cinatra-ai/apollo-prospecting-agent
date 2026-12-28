@@ -310,7 +310,7 @@ test("the flow programs use these patterns and no others, and each check of a va
     }
   }
   // A web address is its host name: without scheme, port, path, query, fragment and "www."; an IP address is none.
-  const HOST = [String.raw`\\A[a-z][a-z0-9+.-]*://`, String.raw`[/:?#][\\s\\S]*\\z`, String.raw`\\Awww\\.`, String.raw`\\A([\\p{L}\\p{M}\\p{N}-]+\\.)+\\p{L}[\\p{L}\\p{M}\\p{N}-]+\\z`];
+  const HOST = [String.raw`\\A[a-z][a-z0-9+.-]*://`, String.raw`[/:?#][\\s\\S]*\\z`, String.raw`\\Awww\\.`, String.raw`\\A([\\p{L}\\p{N}]([\\p{L}\\p{M}\\p{N}-]*[\\p{L}\\p{M}\\p{N}])?\\.)+(\\p{L}[\\p{L}\\p{M}]+|xn--[a-z0-9-]*[a-z0-9])\\z`];
   const search = [...ID, CRM_ID_INSIDE, NOT_BLANK, TRIM, ...HOST, TRIM, TRIM, PROFILE];
   const review = [...ID, String.raw`\\A\\S+\\z`, NOT_BLANK];
   const answer = [...ID, String.raw`[.\\s]+\\z`];
