@@ -173,6 +173,9 @@ test("the prospect step hands the CRM its Apollo ids in externalIds under the ke
   const text = refs.prospect.data.system;
   assert.doesNotMatch(text, /apollo(Person|Organization)Id/);
   assert.match(text, /crm_account_create\(\{[^)]*externalIds\?/);
-  assert.match(text, /crm_contact_create\(\{\n[^)]*externalIds\?: \{ apollo: "<p\.id>" \}/);
+  const step4 = text.split("\n# Step 4 ")[1]?.split("\n# Step 5 ")[0];
+  assert.ok(step4, "Missing contact creation step");
+  assert.match(step4, /^- If `p\.id`: add `"externalIds": \{ "apollo": "<p\.id>" \}`/m);
+  assert.match(step4, /crm_contact_create\(\{\n[^)]*externalIds\?: \{ apollo: "<p\.id>" \}/);
   assert.match(text, /crm_account_update\(\{ id: accountId, patch: \{ externalIds: \{ apollo: "<captured>" \} \} \}\)/);
 });
